@@ -887,6 +887,8 @@ final class CloudBridge: NSObject, WKScriptMessageHandlerWithReply {
         // v1/orb/me: your ORB and its last moves (the API's orb.ts; social.js loadOrb).
         let routes = ["v1/me/status", "v1/me/activity", "v1/me/leaderboard", "v1/me/profile", "v1/me/avatar", "v1/feedback", "v1/orb/me"]
         let trees = ["v1/social", "v1/friends", "v1/messages", "v1/leaderboard", "v1/notifications", "v1/roadmap", "v1/account", "v1/auth",
+                     // The Roadmap's Build board (the API's build.ts; roadmap.js loadBuild).
+                     "v1/build",
                      "v1/settings", "v1/badges", "v1/releases", "v1/notes",
                      // A whole screen in one answer (the API's screens.ts: a person's profile page).
                      "v1/screens"]
