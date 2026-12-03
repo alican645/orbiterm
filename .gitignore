@@ -1,0 +1,18 @@
+.DS_Store
+/mac/orbit/node_modules/
+/mac/notesync/node_modules/
+/mac/editor/node_modules/
+# The Windows app: its packages, its builds, and the key its API calls are signed with (made at build time)
+/windows/node_modules/
+/windows/dist/
+/windows/dist-staging/
+/windows/src/clientkey.js
+/windows/src/accesskey.js
+/mac/vendor/
+/windows/vendor/
+# Claude Code's own files (skills for the release PCs) stay on those machines, never in this public repo
+/.claude/
+# Live2D Cubism Core (proprietary) and sample model files; bundled locally, never committed
+/mac/Resources/web/mascot/live2d/
+# VRM model (redistribution prohibited) and Mixamo FBX clips; bundled locally, never committed
+/mac/Resources/web/mascot/vrm/

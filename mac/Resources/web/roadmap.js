@@ -1,0 +1,677 @@
+'use strict';
+
+// The Roadmap (the activity bar's rocket): what to build next, as the poll everyone already knows from their messaging
+// apps (WhatsApp's, iMessage's): a circle beside each feature, a tap votes, a tap again takes the vote back. 3 votes, no
+// down votes. With your 3 in, the results come in where the features are, a bar and a percentage in each row, and
+// nothing moves (Apple: "keep content and controls in consistent, predictable positions"); they stay while you move your
+// votes, until the round closes. Before that the counts are hidden (a count seen first draws votes to whatever is
+// ahead), and everyone gets the features in an order of their own (the first place draws votes too). Under the poll,
+// what the votes made: coming next, and shipped (its voters hear when it ships). The rocket's badge counts the votes you
+// haven't cast. Votes are the device's, as everything in the app: no account. The API: src/roadmap.ts.
+// The second tab, Build, is the board of tasks anyone can ask to build (a pull request, an ask Atalay answers): Open,
+// Building, In review, Shipped, with the person on each card, one sheet for a task in full, and a reward when yours is
+// merged. The API: src/build.ts.
+window.Roadmap = (() => {
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const api = (method, path, body) =>
+    window.webkit.messageHandlers.cloud.postMessage({ type: 'social', method, path, body }).catch(() => ({ error: 'offline' }));
+  const say = (msg) => (typeof window.toast === 'function' ? window.toast(msg) : console.warn(msg));
+  const handle = (p) => `${p.name}#${String(p.tag).padStart(4, '0')}`;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const stored = (k, d) => {
+    try {
+      return localStorage.getItem(k) ?? d;
+    } catch {
+      return d;
+    }
+  };
+  const store = (k, v) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {}
+  };
+  const CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.5 6.5 11.6 12.8 4.8"/></svg>';
+
+  let R = null; // the API's answer: { round: { n, endsAt, top }, votes, left, revealed, voters, ballot, moved }
+  let failed = false;
+  let missing = false; // a server without the Roadmap yet (an app out before its API): no rocket at all
+  let el = null;
+  let shown = false;
+  let timer = 0;
+  let celebrate = false; // the results come in for the first time: their bars grow
+  let nudge = false; // a 4th tap: the line on top says what to do
+  const busy = new Set();
+  let tab = stored('roadmap.tab', 'vote') === 'build' ? 'build' : 'vote';
+  let B = null; // the Build API's answer: { me, open, building, review, shipped, shippedTotal }
+  let lastB = ''; // B as text, so an answer that changed nothing doesn't redraw the board
+  let buildFailed = false;
+  let buildGone = false; // a server without Build yet: no tabs, only the poll
+  let sel = 0; // the task whose sheet is open
+  let reward = 0; // the merged task whose reward is on screen
+  let layerHTML = '';
+  let sureBack = false; // "Give it back" was tapped once
+  let working = false; // a request of the sheet is on its way
+  let ghTimer = 0;
+  let stopFire = () => {};
+
+  const need = () => (R ? Math.min(R.votes, R.ballot.length) : 0);
+  const used = () => (R ? R.ballot.filter((i) => i.mine).length : 0);
+  const left = () => Math.max(0, need() - used());
+
+  async function load() {
+    const r = await api('GET', 'v1/roadmap');
+    failed = !r || !!r.error;
+    missing = r?.error === 'Not Found';
+    if (!failed) R = r;
+    badge();
+    if (shown) render();
+  }
+
+  // The rocket: a badge with the votes you haven't cast, and a beacon until you've looked at a new round.
+  function badge() {
+    const ab = document.querySelector('#activity [data-view=roadmap]');
+    const b = ab?.querySelector('.vs-badge');
+    if (!b) return;
+    ab.hidden = missing;
+    const n = R ? left() : 0;
+    b.hidden = !n;
+    b.textContent = String(n);
+    ab.classList.toggle('rm-fresh', !!n && String(R.round.n) !== stored('roadmap.seen', ''));
+  }
+
+  const day = (iso) => {
+    const d = new Date(iso);
+    return Number.isNaN(+d) ? '' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  };
+
+  // ---------- the poll ----------
+  function pollHTML() {
+    const n = need();
+    const k = used();
+    const dots = Array.from({ length: n }, (_, i) => `<i class="${i < k ? 'on' : ''}"></i>`).join('');
+    const status = nudge
+      ? `<p class="rm-status warn"><span class="rm-dots">${dots}</span>Tap one of yours first to free a vote</p>`
+      : R.revealed && k === n
+        ? `<p class="rm-status done">${CHECK}<b>Thanks for voting</b><span>· tap to change your votes</span></p>`
+        : `<p class="rm-status"><span class="rm-dots">${dots}</span><b>${k ? `${n - k} more` : `Choose ${n}`}</b><span>${R.revealed ? 'to use all your votes' : 'to see the results'}</span></p>`;
+    const caption = [`The ${R.round.top} most voted get built next`, R.round.endsAt ? `closes ${day(R.round.endsAt)}` : '', R.voters ? `${plural(R.voters, 'person', 'people')} voted` : '']
+      .filter(Boolean)
+      .join(' · ');
+    const total = R.ballot.reduce((a, i) => a + (i.votes || 0), 0);
+    // Equal votes, equal place (1, 2, 2, 4): a tie on the line is on it for both.
+    const rank = (it) => 1 + R.ballot.filter((o) => o.votes > it.votes).length;
+    const rows = R.ballot
+      .map((it) => {
+        const r = R.revealed ? rank(it) : 0;
+        const top = r && r <= R.round.top && it.votes > 0;
+        const pct = total ? Math.round((100 * it.votes) / total) : 0;
+        return (
+          `<button type="button" class="rm-opt${it.mine ? ' on' : ''}${top ? ' top' : ''}" data-id="${it.id}" aria-pressed="${it.mine}" title="${it.mine ? 'Your vote · tap to take it back' : 'Tap to vote'}">` +
+          `<span class="rm-check">${it.mine ? CHECK : ''}</span>` +
+          `<span class="rm-opt-main"><span class="rm-opt-title">${esc(it.title)}</span>` +
+          `${it.why || it.by ? `<span class="rm-opt-why">${esc(it.why)}${it.by ? ` <i class="rm-by">· idea by ${esc(handle(it.by))}</i>` : ''}</span>` : ''}` +
+          `${R.revealed ? `<span class="rm-meter"><i style="--w:${pct}%"></i></span>` : ''}</span>` +
+          `${R.revealed ? `<span class="rm-opt-num"><b>${pct}%</b>${top ? `<em class="rm-rank">#${r}</em>` : `<small>${plural(it.votes, 'vote', 'votes')}</small>`}</span>` : ''}` +
+          '</button>'
+        );
+      })
+      .join('');
+    return (
+      `<div class="rm-head"><h2>What should we build next?</h2>${status}<p class="rm-caption">${esc(caption)}</p></div>` +
+      `<div class="rm-poll${R.revealed ? ' revealed' : ''}${celebrate ? ' grow' : ''}">${rows}</div>`
+    );
+  }
+
+  // ---------- what the votes made ----------
+  function madeHTML() {
+    const line = (it, pill, cls) =>
+      `<div class="rm-line"><span class="rm-state ${cls}">${esc(pill)}</span><b>${esc(it.title)}</b>` +
+      `<small>${plural(it.votes, 'vote', 'votes')}${it.mine ? ' · <span class="rm-also">yours too</span>' : ''}</small></div>`;
+    const next = R.moved.filter((i) => i.status === 'progress' || i.status === 'planned');
+    const shipped = R.moved.filter((i) => i.status === 'shipped');
+    if (!next.length && !shipped.length) return '';
+    return (
+      '<div class="rm-made">' +
+      (next.length ? `<h3>Coming next</h3>${next.map((it) => line(it, it.status === 'progress' ? 'In progress' : 'Planned', it.status)).join('')}` : '') +
+      (shipped.length ? `<h3>Shipped</h3>${shipped.map((it) => line(it, it.version || 'Shipped', 'shipped')).join('')}` : '') +
+      '</div>'
+    );
+  }
+
+  // Vote | Build: the segmented control on top of both pages.
+  function segHTML() {
+    const t = (id, label) => `<button type="button" role="tab" aria-selected="${tab === id}" data-tab="${id}">${label}</button>`;
+    return `<div class="rm-top"><div class="rm-seg" role="tablist">${t('vote', 'Vote')}${t('build', 'Build')}</div></div>`;
+  }
+
+  // Under the poll: a way over to the board, when there is something on it to take.
+  function inviteHTML() {
+    const n = B?.open?.length || 0;
+    if (!n) return '';
+    return (
+      `<div class="bld-invite"><span><b>${plural(n, 'task is', 'tasks are')} open.</b> Build one and it ships with your name on it.</span>` +
+      '<button type="button" class="bld-btn primary" data-tab="build">See the board</button></div>'
+    );
+  }
+
+  function render() {
+    if (!el) return;
+    if (buildGone) tab = 'vote';
+    const body = el.querySelector('.rm-body');
+    el.querySelector('.cv-rm > header .meta').textContent = buildGone ? 'vote for what comes next' : 'vote · build';
+    let html = buildGone ? '' : segHTML();
+    if (tab === 'build') html += buildHTML();
+    else {
+      if (!R) html += `<div class="mn-empty">${failed ? "can't reach the server · the Roadmap comes back with the connection" : 'loading…'}</div>`;
+      else if (!R.ballot.length) html += '<div class="rm-head"><h2>No vote right now</h2><p class="rm-caption">The next round opens soon.</p></div>' + madeHTML();
+      else html += pollHTML() + madeHTML();
+      html +=
+        inviteHTML() +
+        '<div class="rm-idea"><span><b>Have an idea?</b> The good ones come up for a vote, with your name on them.</span>' +
+        '<button type="button" class="rm-ghost" data-act="idea">Send an idea</button></div>';
+    }
+    const top = body.scrollTop;
+    body.innerHTML = html;
+    body.scrollTop = top;
+    celebrate = false;
+    paintLayer();
+  }
+
+  async function vote(id) {
+    const it = R?.ballot.find((i) => i.id === id);
+    if (!it || busy.has(id)) return;
+    if (!it.mine && left() <= 0) {
+      // A 4th: the line on top says what to do, and shakes a little.
+      nudge = true;
+      render();
+      const s = el.querySelector('.rm-status');
+      s?.classList.add('shake');
+      clearTimeout(vote.t);
+      vote.t = setTimeout(() => {
+        nudge = false;
+        if (shown) render();
+      }, 2600);
+      return;
+    }
+    nudge = false;
+    busy.add(id);
+    const add = !it.mine;
+    // At once on screen; the answer brings the counts (and puts it right if it failed).
+    it.mine = add;
+    render();
+    badge();
+    if (add) window.Sfx?.play('accept', true);
+    const was = R.revealed;
+    const r = await api(add ? 'POST' : 'DELETE', `v1/roadmap/${id}/vote`, add ? {} : undefined);
+    busy.delete(id);
+    if (!r || r.error) {
+      say(r?.error === 'closed' ? 'that one just left the vote' : "couldn't save your vote · try again");
+      return load();
+    }
+    R = r;
+    celebrate = !was && R.revealed;
+    render();
+    badge();
+  }
+
+  // ---------- Build: the board ----------
+  // Where a task's code lives: "Open the code" and the pull request links.
+  const REPO = 'https://github.com/atalaykarahan/orbiterm';
+  const ICON = {
+    check: '<svg class="bld-i" viewBox="0 0 16 16"><path d="M3.2 8.5 6.5 11.6 12.8 4.8"/></svg>',
+    x: '<svg class="bld-i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+    copy: '<svg class="bld-i" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
+    bell: '<svg class="bld-i" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4"/></svg>',
+    lock: '<svg class="bld-i" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+    info: '<svg class="bld-i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/></svg>',
+    gh: '<svg class="bld-i" viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55v-2.1c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.47.11-3.06 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.78 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.77.11 3.06.74.8 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.26 5.68.42.36.79 1.07.79 2.16v3.2c0 .31.21.67.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>',
+  };
+  // A status icon fills up as a task moves right, so the shape says where it is and not only the colour does.
+  const ST = {
+    open: '<svg class="bld-st" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.6 2"/></svg>',
+    build: '<svg class="bld-st" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3.5a4.5 4.5 0 0 1 0 9z" fill="currentColor"/></svg>',
+    review: '<svg class="bld-st" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3.5a4.5 4.5 0 1 1-4.5 4.5H8z" fill="currentColor"/></svg>',
+    shipped: '<svg class="bld-st" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M5 8.3 7.1 10.4 11 5.9" fill="none" style="stroke: rgb(var(--panel-rgb))" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+  const STW = { open: 'Open', build: 'Building', review: 'In review', shipped: 'Shipped' };
+  const SIZE = ['', 'Small', 'Medium', 'Large'];
+  const TAKES = ['', 'about an evening', 'about a weekend', 'a week or more'];
+  const ON = { both: 'Mac + Windows', mac: 'Mac', windows: 'Windows' };
+  const days = (size) => (size === 3 ? 14 : 7);
+  const av = (n, s) => `<span class="bld-av${n === 'you' ? ' you' : ''}"${s ? ` style="--s:${s}px"` : ''} aria-hidden="true">${n === 'you' ? 'Y' : esc(String(n || '?')[0].toUpperCase())}</span>`;
+  const nobody = (s) => `<span class="bld-nobody"${s ? ` style="--s:${s}px"` : ''} aria-hidden="true"></span>`;
+  const whoName = (it) => (it.team ? 'Atalay' : it.by?.name || 'Someone');
+  const prLink = (it) => it.prUrl || (it.pr ? `${REPO}/pull/${it.pr}` : REPO);
+
+  const all = () => (B ? [...B.open, ...B.building, ...B.review, ...B.shipped] : []);
+  const find = (id) => all().find((i) => i.id === id);
+  const kindOf = (it) => (B.open.includes(it) ? 'open' : B.building.includes(it) ? 'build' : B.review.includes(it) ? 'review' : 'shipped');
+  const limited = () => !!B && !B.me?.merges && (!!B.me?.task || B.me?.request != null);
+  const doneKey = (id) => `build.done.${id}`;
+  const ticked = (id) => {
+    try {
+      return JSON.parse(stored(doneKey(id), '[]'));
+    } catch {
+      return [];
+    }
+  };
+
+  async function loadBuild(force) {
+    const r = await api('GET', 'v1/build');
+    buildGone = r?.error === 'Not Found';
+    const was = buildFailed;
+    buildFailed = !r || !!r.error;
+    if (!buildFailed) {
+      const j = JSON.stringify(r);
+      if (j !== lastB || force) {
+        lastB = j;
+        B = r;
+        track();
+        if (shown) render();
+        return;
+      }
+    }
+    if (shown && (was !== buildFailed || buildGone)) render();
+  }
+
+  // Your task is remembered while you have one; when it turns up merged, its reward shows once.
+  function track() {
+    const mine = B.me?.task?.id;
+    if (mine) store('build.task', String(mine));
+    const id = Number(stored('build.task', '0'));
+    const done = stored('build.rewarded', '').split(',');
+    const hit = B.shipped.find((s) => s.mine || (id && s.id === id));
+    if (hit && !done.includes(String(hit.id))) reward = hit.id;
+  }
+
+  function closeReward() {
+    const id = reward;
+    reward = 0;
+    store('build.rewarded', [...stored('build.rewarded', '').split(',').filter(Boolean), String(id)].slice(-50).join(','));
+    if (Number(stored('build.task', '0')) === id) store('build.task', '0');
+    paintLayer();
+  }
+
+  // One card: the title, a line of facts, and the person slot every card has.
+  function cardHTML(it, kind) {
+    const you = !!it.mine;
+    let m;
+    let who;
+    if (kind === 'open') {
+      m = `${SIZE[it.size]} · ${it.votes} want it`;
+      const others = Math.max(0, (it.asks || 0) - 1);
+      who = it.locked
+        ? `${ICON.lock}After your first merge`
+        : it.asked
+          ? `${av('you')}<b>You asked</b>· ${others ? `${others} ${others === 1 ? 'other' : 'others'} too · ` : ''}waiting`
+          : `${nobody()}Nobody yet${it.asks ? ` · ${it.asks} asked` : ''}${it.first ? '<span class="bld-tag">Good first task</span>' : ''}`;
+    } else if (kind === 'build') {
+      m = it.team ? 'Orbiterm team' : it.day > 0 ? `Day ${it.day} of ${it.days}` : 'Picked today';
+      who = you ? `${av('you')}<b>You</b>` : `${av(whoName(it))}<b>${esc(whoName(it))}</b>`;
+    } else if (kind === 'review') {
+      m = `Pull request #${it.pr}`;
+      who = you ? `${av('you')}<b>You</b>` : `${av(whoName(it))}<b>${esc(whoName(it))}</b>`;
+    } else {
+      m = it.version ? `Shipped in ${it.version}` : 'Merged · ships in next update';
+      who = `${av(whoName(it))}<b>${esc(whoName(it))}</b>`;
+    }
+    return (
+      `<button type="button" class="bld-card${you ? ' you' : ''}${kind === 'open' && it.locked ? ' locked' : ''}" data-sel="${it.id}">` +
+      `<span class="bld-t">${esc(it.title)}</span><span class="bld-m">${m}</span><span class="bld-who">${who}</span></button>`
+    );
+  }
+
+  function columnHTML(key, line, items, count, empty = '', after = '') {
+    return (
+      `<section class="bld-col" data-s="${key}" aria-label="${STW[key]}"><div class="bld-col-h"><h3>${ST[key]}${STW[key]}<span>${count}</span></h3><p>${line}</p></div>` +
+      `<div class="bld-stack">${items.length ? items.map((i) => cardHTML(i, key)).join('') : empty}</div>${after}</section>`
+    );
+  }
+
+  // Your task, above the board: the code to paste in your pull request's title, and where the code is.
+  function mineHTML(it) {
+    const t = B.me.task;
+    const left = Math.max(0, t.days - t.day);
+    const late = left <= 2;
+    return (
+      '<div class="bld-mine" aria-label="Your task">' +
+      (t.day <= 1 ? `<p class="bld-yours">${ICON.check}Atalay said yes. It's yours, go build it.</p>` : '') +
+      `<div><p class="bld-lbl">Your task · TASK-${it.id}</p><h2><button type="button" data-sel="${it.id}">${esc(it.title)}</button></h2>` +
+      (late ? '' : `<p class="bld-when">Open a pull request by <b>${esc(day(t.dueAt))}</b>, ${plural(left, 'day', 'days')} left.</p>`) +
+      '</div>' +
+      `<div class="bld-acts"><button class="bld-btn" type="button" data-act="copy" data-text="TASK-${it.id}" title="Paste it in your pull request title">${ICON.copy}Copy <span class="bld-code">TASK-${it.id}</span></button>` +
+      `<a class="bld-btn${late ? '' : ' primary'}" href="${REPO}" target="_blank" rel="noopener noreferrer">${ICON.gh}Open the code</a></div>` +
+      (late
+        ? `<div class="bld-nudge"><span><b>${plural(left, 'day', 'days')} left</b> to open a pull request.${t.extended ? '' : ' Need more time? You can add 7 days, once.'}</span><div>` +
+          (t.extended ? '' : '<button class="bld-btn primary" type="button" data-act="extend">Add 7 days</button>') +
+          '<button class="bld-btn plain" type="button" data-act="back">Give it back</button></div></div>'
+        : '') +
+      '</div>'
+    );
+  }
+
+  function buildHTML() {
+    if (!B) return `<div class="mn-empty">${buildFailed ? "can't reach the server · the board comes back with the connection" : 'loading…'}</div>`;
+    const t = B.me?.task;
+    const mineItem = t && B.building.find((i) => i.id === t.id);
+    const openLine = t && !B.me.merges
+      ? `<span class="bld-limit">You can ask for another after TASK-${t.id} is merged.</span>`
+      : B.me?.request != null
+        ? `<span class="bld-limit">You asked for TASK-${B.me.request}. Waiting for Atalay.</span>`
+        : 'Nobody is on these yet. Ask for one.';
+    const building = [...B.building].sort((a, b) => !!b.mine - !!a.mine || !!a.team - !!b.team);
+    const total = B.shippedTotal ?? B.shipped.length;
+    return (
+      '<div class="bld-wrap">' +
+      '<div class="bld-head"><h1>Build Orbiterm with us</h1><p>Ask for an open task, build it, and it ships to everyone with your name on it.</p></div>' +
+      (mineItem ? mineHTML(mineItem) : '') +
+      '<div class="bld-board">' +
+      columnHTML('open', openLine, B.open, B.open.length, '<div class="bld-empty">Nothing open right now.<small>New tasks open after each vote.</small><button class="bld-btn" type="button" data-tab="vote">Vote on what\'s next</button></div>') +
+      columnHTML('build', 'Someone is on it right now.', building, B.building.length, '<div class="bld-empty">Nobody is building right now.</div>') +
+      columnHTML('review', 'Built. Waiting for a review.', B.review, B.review.length) +
+      columnHTML('shipped', 'Merged. Out now, or in the next update.', B.shipped, total, '', total > B.shipped.length ? `<a class="bld-btn plain more" href="${REPO}/pulls?q=is%3Apr+is%3Amerged" target="_blank" rel="noopener noreferrer">Show all ${total}</a>` : '') +
+      '</div></div>'
+    );
+  }
+
+  // ---------- the sheet: one task in full, as grouped rows ----------
+  function openSheet(it) {
+    const me = B.me || {};
+    const asks = it.asks || 0;
+    const busy2 = limited();
+    let small;
+    if (it.asked) small = 'You asked for it. Atalay picks who builds it.';
+    else if (busy2 && me.task) small = `Free. You can ask for it once TASK-${me.task.id} is merged.`;
+    else if (it.locked) small = 'It opens to you after your first merge.';
+    else small = asks ? `${plural(asks, 'person', 'people')} asked so far. It can still be yours.` : 'It can be yours.';
+    let inner =
+      `<div class="bld-person">${nobody()}<div><b>Nobody is building this yet</b><small>${small}</small></div></div>` +
+      `<h4>Details</h4><dl class="bld-group"><div><dt>Size</dt><dd>${SIZE[it.size]}, ${TAKES[it.size]}</dd></div><div><dt>Works on</dt><dd>${ON[it.platform] || ON.both}</dd></div>` +
+      `<div><dt>Time to open a pull request</dt><dd>${days(it.size)} days</dd></div><div><dt>When it's merged</dt><dd>Merge Shark badge</dd></div>` +
+      `<div><dt>Wanted by</dt><dd>${plural(it.votes, 'person', 'people')}</dd></div>` +
+      `${it.idea ? `<div><dt>Idea by</dt><dd>${av(it.idea.name)}${esc(handle(it.idea))}</dd></div>` : ''}</dl>` +
+      (it.done?.length ? `<h4>Done when</h4><ul class="bld-group">${it.done.map((d) => `<li class="bul">${esc(d)}</li>`).join('')}</ul>` : '') +
+      (it.start ? `<h4>Start here</h4><pre class="bld-paths">${esc(it.start)}</pre>` : '');
+    let foot;
+    if (it.asked) {
+      foot =
+        `<p class="bld-note">${ICON.info}<span><b>Waiting for Atalay.</b> He picks who builds it, usually within a day. You get a notification either way.</span></p>` +
+        `<div class="bld-split"><button class="bld-btn plain" type="button" data-act="unask"${working ? ' disabled' : ''}>Cancel my request</button><button class="bld-btn" type="button" data-close>OK</button></div>`;
+    } else if (busy2 && me.request != null) {
+      foot = `<button class="bld-btn big" type="button" data-sel="${me.request}">See my request</button><p class="bld-hint">One request at a time.</p>`;
+    } else if (busy2 && me.task) {
+      foot = `<button class="bld-btn big" type="button" data-sel="${me.task.id}">Go to my task</button><p class="bld-hint">One task at a time until your first merge.</p>`;
+    } else if (it.locked) {
+      foot = `<p class="bld-note">${ICON.lock}<span><b>Large tasks open after your first merged task.</b> Start with a small or medium one.</span></p><button class="bld-btn big" type="button" data-close>See the other tasks</button>`;
+    } else if (it.barred) {
+      foot = `<p class="bld-note">${ICON.info}<span><b>Your time on this one ran out.</b> Pick another task.</span></p><button class="bld-btn big" type="button" data-close>See the other tasks</button>`;
+    } else if (!me.github) {
+      foot = `<button class="bld-btn primary big" type="button" data-act="connect">${ICON.gh}Connect GitHub to ask for this</button><p class="bld-hint">Your pull request is matched to you by your GitHub account. It takes a few seconds.</p>`;
+    } else {
+      foot = `<button class="bld-btn primary big" type="button" data-act="ask"${working ? ' disabled' : ''}>Ask to build this</button><p class="bld-hint">Atalay picks who builds it, usually within a day. If it's you, you get <b>${days(it.size)} days</b> to open a pull request.</p>`;
+    }
+    return { inner, foot };
+  }
+
+  function mineSheet(it) {
+    const t = B.me.task || {};
+    const on = ticked(it.id);
+    const inner =
+      (it.done?.length ? `<h4>Done when</h4><ul class="bld-group">${it.done.map((d, k) => `<li><label><input type="checkbox" data-tick="${k}"${on.includes(k) ? ' checked' : ''}><i class="box"></i><span>${esc(d)}</span></label></li>`).join('')}</ul>` : '') +
+      (it.start ? `<h4>Start here</h4><pre class="bld-paths">${esc(it.start)}</pre>` : '') +
+      `<h4>How to send it</h4><ol class="bld-how"><li>Fork the repo and make a branch: <code>task-${it.id}</code></li><li>Build it and run the app to see it work.</li><li>Open a pull request with this title. A draft is fine.</li></ol>` +
+      `<div class="bld-copyrow"><span>TASK-${it.id}: ${esc(it.title)}</span><button class="bld-btn" type="button" data-act="copy" data-text="${esc(`TASK-${it.id}: ${it.title}`)}">${ICON.copy}Copy</button></div>`;
+    const foot = `<div class="bld-split"><button class="bld-btn plain" type="button" data-act="back"${working ? ' disabled' : ''}>${sureBack ? 'Tap again to give it back' : 'Give it back'}</button><a class="bld-btn primary" href="${REPO}" target="_blank" rel="noopener noreferrer">${ICON.gh}Open the code</a></div>`;
+    void t;
+    return { inner, foot };
+  }
+
+  function otherSheet(it, kind) {
+    const nm = whoName(it);
+    if (it.team) {
+      return {
+        inner: `<div class="bld-person">${av('Atalay', 36)}<div><b>Atalay</b><small>The Orbiterm team is building this one.</small></div></div>`,
+        foot: `<button class="bld-btn big" type="button" data-act="follow"${working ? ' disabled' : ''}>${ICON.bell}${it.following ? 'Following · tap to stop' : 'Follow this task'}</button><p class="bld-hint">We'll tell you when it ships.</p>`,
+      };
+    }
+    if (kind === 'shipped') {
+      const by = it.by ? handle(it.by) : 'Someone';
+      return {
+        inner:
+          `<div class="bld-person">${av(nm, 36)}<div><b>${esc(by)}</b><small>Built this. ${it.version ? `It shipped in ${esc(it.version)}.` : 'It ships in the next update.'}</small></div></div>` +
+          `<h4>Details</h4><dl class="bld-group"><div><dt>${it.version ? 'Shipped in' : 'Ships in'}</dt><dd>${esc(it.version || 'The next update')}</dd></div><div><dt>Pull request</dt><dd>#${it.pr}</dd></div></dl>`,
+        foot: `<a class="bld-btn big" href="${prLink(it)}" target="_blank" rel="noopener noreferrer">${ICON.gh}See the pull request</a>`,
+      };
+    }
+    const at = kind === 'build' ? 1 : 2;
+    const note = [day(it.grantedAt), kind === 'build' ? `pull request by ${day(it.dueAt)}` : day(it.prAt), it.pr ? `pull request #${it.pr}` : '', ''];
+    const merged = it.by?.merges;
+    const inner =
+      `<div class="bld-person">${av(nm, 36)}<div><b>${esc(it.by ? handle(it.by) : 'Someone')}</b><small>${merged ? `${plural(merged, 'task', 'tasks')} merged before` : 'First task'}</small></div></div>` +
+      `<h4>Progress</h4><ol class="bld-group">${['Picked', 'Building', 'In review', 'Shipped']
+        .map((w, k) => `<li class="step ${k < at ? 'done' : k === at ? 'now' : ''}"><i>${k < at ? ICON.check : ''}</i>${w}<small>${k <= at ? esc(note[k]) : ''}</small></li>`)
+        .join('')}</ol>` +
+      `<h4>Details</h4><dl class="bld-group"><div><dt>Size</dt><dd>${SIZE[it.size]}</dd></div><div><dt>Wanted by</dt><dd>${plural(it.votes, 'person', 'people')}</dd></div></dl>`;
+    const hint = kind === 'build' ? `We'll tell you if ${esc(nm)} gives it back, so you can pick it, and when it ships.` : "We'll tell you when it ships.";
+    return {
+      inner,
+      foot: `<button class="bld-btn big" type="button" data-act="follow"${working ? ' disabled' : ''}>${ICON.bell}${it.following ? 'Following · tap to stop' : 'Follow this task'}</button><p class="bld-hint">${hint}</p>`,
+    };
+  }
+
+  function sheetHTML() {
+    const it = find(sel);
+    if (!it) return '';
+    const kind = kindOf(it);
+    const stw = `<span class="bld-stw" data-s="${kind}">${ST[kind]}${STW[kind]}</span>`;
+    const code = kind === 'shipped' ? '' : `<span class="bld-code">TASK-${it.id}</span><span>·</span>`;
+    const top = `${code}${stw}${it.mine ? '<span>· yours</span>' : ''}`;
+    const { inner, foot } = it.mine && kind !== 'shipped' ? (kind === 'build' ? mineSheet(it) : otherSheet(it, kind)) : kind === 'open' ? openSheet(it) : otherSheet(it, kind);
+    const head = `<h2>${esc(it.title)}</h2>${it.why ? `<p class="bld-why">${esc(it.why)}</p>` : ''}`;
+    return (
+      `<div class="bld-scrim" data-close><div class="bld-sheet" role="dialog" aria-modal="true" aria-label="${esc(it.title)}" tabindex="-1"><div class="bld-sh-top">${top}<button class="bld-x" type="button" data-close aria-label="Close">${ICON.x}</button></div>` +
+      `<div class="bld-sh-in">${head}${inner}</div>${foot ? `<div class="bld-foot">${foot}</div>` : ''}</div></div>`
+    );
+  }
+
+  // The one loud moment: your task is merged.
+  function rewardHTML() {
+    const it = find(reward);
+    if (!it) return '';
+    const merges = B.me?.merges || 1;
+    const tier = merges >= 25 ? 4 : merges >= 10 ? 3 : merges >= 3 ? 2 : 1;
+    const metal = ['', 'bronze', 'silver', 'gold', 'diamond'][tier];
+    return (
+      '<div class="bld-scrim"><div class="bld-reward" role="dialog" aria-label="Your task was merged"><canvas class="bld-fire" aria-hidden="true"></canvas>' +
+      `<p class="bld-lbl">Merged · TASK-${it.id}</p><h2>${esc(it.title)}</h2>` +
+      `<span class="bld-shark">${window.BadgeArt ? BadgeArt.svg('shark', tier, 96) : ''}</span>` +
+      `<div class="bld-badge-name">Merge Shark · ${metal}</div>` +
+      '<p>The badge is yours. It ships to everyone in the next update, with your name on it.</p>' +
+      `<div class="bld-acts"><a class="bld-btn" href="${prLink(it)}" target="_blank" rel="noopener noreferrer">See it on GitHub</a><button class="bld-btn primary" type="button" data-close>Nice!</button></div></div></div>`
+    );
+  }
+
+  // The sheet and the reward sit over the panel, outside the page that scrolls.
+  function paintLayer() {
+    const layer = el?.querySelector('.bld-layer');
+    if (!layer) return;
+    const html = tab === 'build' && B ? (reward ? rewardHTML() : sel ? sheetHTML() : '') : '';
+    if (html === layerHTML) return;
+    layerHTML = html;
+    stopFire();
+    stopFire = () => {};
+    // Over a sheet that is already open, a new one doesn't animate in again.
+    layer.innerHTML = layer.firstChild && html ? html.replace('class="bld-scrim"', 'class="bld-scrim still"') : html;
+    if (!html) return;
+    const c = layer.querySelector('canvas.bld-fire');
+    if (c && window.Fire && !matchMedia('(prefers-reduced-motion: reduce)').matches) stopFire = Fire.burn(c, { reach: [80, 0, 0], scale: 10, life: 2000, look: 'orange' });
+    layer.querySelector('.bld-sheet')?.focus({ preventScroll: true });
+  }
+
+  function pick(id) {
+    sel = id;
+    sureBack = false;
+    paintLayer();
+  }
+
+  function setTab(t) {
+    if (t === tab) return;
+    tab = t;
+    store('roadmap.tab', t);
+    sel = 0;
+    render();
+    if (t === 'build') loadBuild();
+  }
+
+  const ASK_ERR = {
+    no_github: 'connect GitHub first',
+    busy: 'you already have a task or a request',
+    locked: 'that one opens after your first merge',
+    barred: 'your time on that task ran out',
+    taken: 'someone just took that one',
+  };
+
+  // A button of the sheet: one request, then the board as the server has it now.
+  async function call(method, path, fail, ok) {
+    if (working) return;
+    working = true;
+    layerHTML = '';
+    paintLayer();
+    const r = await api(method, path, method === 'POST' ? {} : undefined);
+    working = false;
+    if (!r || r.error) say(ASK_ERR[r?.error] || fail);
+    else if (ok) say(ok);
+    await loadBuild(true);
+    layerHTML = '';
+    paintLayer();
+  }
+
+  function connectGithub() {
+    if (!window.Account?.github) return say("GitHub sign-in isn't available");
+    window.Account.github();
+    // The sign-in finishes in the browser: the board looks again until the account has GitHub.
+    clearInterval(ghTimer);
+    const until = Date.now() + 10 * 60_000;
+    ghTimer = setInterval(async () => {
+      if (Date.now() > until || !shown) return clearInterval(ghTimer);
+      await loadBuild();
+      if (B?.me?.github) {
+        clearInterval(ghTimer);
+        say('GitHub connected');
+      }
+    }, 3000);
+  }
+
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      say(`copied ${text.length > 40 ? 'to the clipboard' : text}`);
+    } catch {
+      say("couldn't copy · select it and press ⌘C");
+    }
+  }
+
+  function onClick(e) {
+    const opt = e.target.closest('.rm-opt');
+    if (opt) return vote(Number(opt.dataset.id));
+    const a = e.target.closest('[data-act]')?.dataset;
+    if (a?.act === 'idea') return window.Cloud?.openFeedback();
+    const tabBtn = e.target.closest('[data-tab]');
+    if (tabBtn) return setTab(tabBtn.dataset.tab);
+    if (a?.act === 'ask') return call('POST', `v1/build/${sel}/ask`, "couldn't send your request · try again", 'asked · Atalay picks who builds it');
+    if (a?.act === 'unask') return call('DELETE', `v1/build/${sel}/ask`, "couldn't take it back · try again");
+    if (a?.act === 'extend') return call('POST', `v1/build/${B.me.task.id}/extend`, 'you can add 7 days once, in the last 2 days', '7 days added');
+    if (a?.act === 'follow') {
+      const it = find(sel);
+      return call(it?.following ? 'DELETE' : 'POST', `v1/build/${sel}/follow`, "couldn't save that · try again");
+    }
+    if (a?.act === 'back') {
+      const id = B.me.task?.id;
+      if (!id) return;
+      // A first tap asks again, a second one gives it back: it can't be undone.
+      if (!sureBack) {
+        sureBack = true;
+        layerHTML = '';
+        paintLayer();
+        clearTimeout(onClick.t);
+        onClick.t = setTimeout(() => {
+          sureBack = false;
+          layerHTML = '';
+          paintLayer();
+        }, 3500);
+        return;
+      }
+      sureBack = false;
+      sel = 0;
+      return call('POST', `v1/build/${id}/give-back`, "couldn't give it back · try again", 'given back · it is open again');
+    }
+    if (a?.act === 'connect') return connectGithub();
+    if (a?.act === 'copy') return copy(e.target.closest('[data-text]').dataset.text);
+    const c = e.target.closest('[data-close]');
+    if (c && (c === e.target || e.target.closest('button[data-close]'))) return reward ? closeReward() : pick(0);
+    const card = e.target.closest('[data-sel]');
+    if (card) return pick(Number(card.dataset.sel));
+  }
+
+  // "Done when" ticks are the person's own notes to themselves, kept here.
+  function onChange(e) {
+    const k = e.target.dataset?.tick;
+    if (k == null || !sel) return;
+    const on = new Set(ticked(sel));
+    if (e.target.checked) on.add(Number(k));
+    else on.delete(Number(k));
+    store(doneKey(sel), JSON.stringify([...on]));
+  }
+
+  // cloud.js makes the view (with the others of the activity bar) and opens it.
+  function mount(view) {
+    el = view;
+    el.innerHTML =
+      '<section class="panel cv-rm"><header><span class="tag">roadmap</span><span class="meta">vote for what comes next</span></header>' +
+      '<div class="body rm-body"></div><div class="bld-layer"></div></section>';
+    el.addEventListener('click', onClick);
+    el.addEventListener('change', onChange);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && shown && tab === 'build') {
+        if (reward) closeReward();
+        else if (sel) pick(0);
+      }
+    });
+  }
+
+  function show() {
+    shown = true;
+    if (R) store('roadmap.seen', String(R.round.n));
+    render();
+    badge();
+    load().then(() => {
+      if (R) store('roadmap.seen', String(R.round.n));
+      badge();
+    });
+    loadBuild();
+    clearInterval(timer);
+    timer = setInterval(() => {
+      load();
+      loadBuild();
+    }, 30_000);
+  }
+
+  function hide() {
+    if (!shown) return;
+    shown = false;
+    clearInterval(timer);
+    timer = setInterval(load, 600_000);
+  }
+
+  // A new round, an item moved on (the admin page), or the line back after it was down: the Roadmap again. A task
+  // asked for, given, built or merged (the Build board) comes as its own event.
+  window.Social?.on((ev) => {
+    if (ev.type === 'roadmap' || ev.type === 'hello') load();
+    if (ev.type === 'build' || ev.type === 'hello') loadBuild();
+  });
+  setTimeout(load, 1500);
+  setTimeout(loadBuild, 1800);
+  timer = setInterval(load, 600_000);
+
+  return { mount, show, hide, load };
+})();

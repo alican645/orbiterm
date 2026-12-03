@@ -1,0 +1,90 @@
+Copyright (c) 2026 Atalay Karahan. All rights reserved.
+
+PROPRIETARY SOFTWARE. NOT OPEN SOURCE.
+
+This software, including its source code, database schema, migrations,
+configuration, documentation and release files (the "Software"), is the
+exclusive property of Atalay Karahan and of any person or company to
+which he assigns his rights (the "Owner").
+
+This license applies to every version of the Software, including every
+earlier commit in this repository's history, and, to the fullest extent
+permitted by law, replaces any license notice that appeared in any
+earlier version.
+
+No license or other right in the Software is granted to anyone, by
+implication or otherwise, except as expressly granted by the Owner in
+writing.
+
+Without the Owner's prior written permission, you may not:
+
+  - copy, modify, merge or create derivative works of the Software;
+  - sell, sublicense, rent, lease, publish, distribute or otherwise
+    transfer the Software or any part of it;
+  - use the Software, or any part of it, in any other product or
+    service, or to build a product or service that competes with it;
+  - disclose any non-public part of the Software, or any data accessed
+    through it, to any third party.
+
+If this repository is public on GitHub, GitHub users may view it and
+fork it on GitHub, as the GitHub Terms of Service require. That is the
+only permission given. It does not allow anyone to use the Software, or
+a fork of it, outside GitHub, or to do anything listed above.
+
+If this repository is private, the Software is also confidential, and
+anyone given access must keep it secret.
+
+Anyone the Owner invites to work on this repository may use the
+Software only to perform work for the Owner, only while that work
+lasts, and must delete every copy in their possession when their access
+ends or when the Owner asks.
+
+CONTRIBUTIONS
+
+By pushing, committing, opening a pull request or otherwise delivering
+any code, design, text or other material to this repository (a
+"Contribution"), you agree with the Owner that:
+
+  (a) at the moment of delivery you assign to the Owner all economic
+      rights in the Contribution, namely the rights of adaptation,
+      reproduction, distribution, performance and communication to the
+      public (Articles 21 to 25 of Turkish Law No. 5846), exclusively,
+      free of charge and without limit in time, territory or content,
+      including for translations and other adaptations of the
+      Contribution; the Owner may transfer these rights to anyone, and
+      you consent to that in advance;
+  (b) to the extent that assignment is not effective, you grant the
+      Owner an exclusive, perpetual, irrevocable, worldwide, royalty-free
+      license to use, modify, sublicense, sell and transfer the
+      Contribution, and you will not use or license it yourself outside
+      your work for the Owner;
+  (c) to the extent that neither (a) nor (b) is effective, you grant the
+      Owner a non-exclusive, perpetual, irrevocable, worldwide,
+      royalty-free license with the same scope, you consent to every
+      use of the Contribution by the Owner and by anyone the Owner
+      authorizes, and you will not bring any claim against them over
+      that use;
+  (d) the Owner is the person who brings the contributors to the
+      Software together and directs their work, and, where you work
+      for the Owner as an employee, the rights in what you create in
+      that work are exercised by the Owner by law (Articles 10 and 18
+      of Law No. 5846); nothing in this section limits those rules;
+  (e) the Owner may decide whether and how the Contribution is made
+      public, may modify it and may publish it without naming you;
+  (f) the Contribution is your own work, you have the right to give it
+      on these terms and, to your knowledge, it does not infringe
+      anyone else's rights;
+  (g) a Contribution gives you no share, equity, salary or partnership in
+      the Software or the Owner's business, unless agreed separately in
+      a signed document;
+  (h) to remove any doubt, you will confirm the above in a signed
+      document when the Owner asks.
+
+If any part of this license is not effective, the rest stays in effect.
+
+This license is governed by the laws of the Republic of Türkiye.
+
+TO THE EXTENT PERMITTED BY LAW, THE SOFTWARE IS PROVIDED "AS IS",
+WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, AND THE OWNER IS NOT
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE
+SOFTWARE OR ITS USE.

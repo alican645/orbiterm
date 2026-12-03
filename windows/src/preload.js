@@ -1,0 +1,122 @@
+'use strict';
+// The pages were written for WKWebView on the Mac: they call the app through window.webkit.messageHandlers.<name>
+// .postMessage(body), a promise where the Mac's handler replies, and they get a few values the Mac sets before they
+// load (the terminals' font, the messages panel's role and friend). This gives them the same over Electron's IPC, so
+// they run unchanged, and inserts the theme's colours before they draw (and again when the theme changes).
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
+
+const boot = ipcRenderer.sendSync('atl:boot') || {};
+
+// Viktoria's window (main.js's atl:boot says so) gets her own line and nothing else: no other handler, no terminal
+// channels, no Ring.
+const full = !boot.mascot;
+const handlers = {};
+// `mcp`: Settings > Claude, the local MCP server (mcp.js); `notesai`: Settings > Privacy > AI tools and my notes
+// (notesai.js); `keys`: Settings › Shortcuts (shortcuts.js); `claudeAccounts`: Settings › Claude's accounts and the top bar's
+// limits popover (claudeaccounts.js). main.js answers them for the dashboard's page only.
+for (const name of full
+  ? ['radar', 'cloud', 'git', 'theme', 'overlay', 'messages', 'savers', 'chats', 'archive', 'trash', 'spend', 'files', 'notes', 'noteWindow', 'feed', 'mcp', 'notesai', 'keys', 'claudeAccounts']
+  : ['mascot']) {
+  handlers[name] = { postMessage: (body) => ipcRenderer.invoke('atl:post', name, body) };
+}
+// Settings › Claude shows the app's own words when a request is refused ("A chat is running with this account. End it
+// first."), as the Mac's reply does, without Electron's "Error invoking remote method 'atl:post': Error: " before them.
+if (handlers.claudeAccounts) {
+  handlers.claudeAccounts = {
+    postMessage: (body) =>
+      ipcRenderer.invoke('atl:post', 'claudeAccounts', body).catch((e) => {
+        throw new Error(String((e && e.message) || e).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, ''));
+      }),
+  };
+}
+contextBridge.exposeInMainWorld('webkit', { messageHandlers: handlers });
+// The pages name the computer and the command key by it ("this PC", Ctrl+).
+contextBridge.exposeInMainWorld('__platform', process.platform);
+// This app shares notes (notessync.js): social.js shows the shared notes' invites, as on the Mac (the corner notice, the bell,
+// the notes board). Every page with the full set of handlers, as the notices and chat panels have their own social.js.
+if (full) contextBridge.exposeInMainWorld('__notesSharing', true);
+// The terminal look is set by a function run in the page's own world: exposeInMainWorld would hand the page a frozen
+// object, and fonts.js assigns window.__terminalLook.font when the family changes.
+if (boot.look) contextBridge.executeInMainWorld({ func: (look) => { window.__terminalLook = { ...look }; }, args: [boot.look] });
+// A terminal window's text size (main.js's termFontSize), before it draws its first line.
+if (boot.termFont) contextBridge.exposeInMainWorld('__termFont', boot.termFont);
+// Its font family when one is picked in Settings (termfont.js); empty, the page's own stack.
+if (boot.termFamily) contextBridge.exposeInMainWorld('__termFamily', boot.termFamily);
+// The Windows build its ConPTY comes with (main.js's WIN_BUILD), for xterm.js's windowsPty.
+if (boot.winBuild) contextBridge.exposeInMainWorld('__winBuild', boot.winBuild);
+// Her page learns where her downloaded pak is only when it is there (mascotasset.js serves it to her window alone).
+if (boot.mascot && boot.pak) contextBridge.exposeInMainWorld('__viktoriaPak', 'viktoria://pak');
+if (boot.role) contextBridge.exposeInMainWorld('__MESSAGES_ROLE__', boot.role);
+if (boot.friend) contextBridge.exposeInMainWorld('__MESSAGES_FRIEND__', boot.friend);
+// Only the dashboard's page: its notes open in windows of their own and its community feed is drawn by a window of its own.
+if (boot.dashboard) {
+  contextBridge.exposeInMainWorld('__noteWindows', true);
+  contextBridge.exposeInMainWorld('__nativeFeed', true);
+}
+// Staging's demo for screenshots (main.js's DEMO): web/app.js shows four made-up projects and nothing real.
+if (boot.demo) contextBridge.exposeInMainWorld('__DEMO__', true);
+if (boot.noteWindow) contextBridge.exposeInMainWorld('__NOTE_WINDOW__', boot.noteWindow);
+// The chat window's size as it was left, without the ring for its glow (main.js's chatWindowSize), or null the first time.
+if (boot.role === 'chat') contextBridge.exposeInMainWorld('__CHAT_SIZE__', boot.chatSize || null);
+// A terminal window: the keys the app takes there and the Esc swap (shortcuts.js); changes come on term:keys.
+if (boot.keys) contextBridge.exposeInMainWorld('__keys', boot.keys);
+
+// A terminal window's line to its shell (pages/terminal.js): only its own channels.
+const TERM = /^term:/;
+if (full) {
+  contextBridge.exposeInMainWorld('atl', {
+    send: (channel, data) => TERM.test(channel) && ipcRenderer.send(channel, data),
+    on: (channel, fn) => TERM.test(channel) && ipcRenderer.on(channel, (_e, data) => fn(data)),
+    // A question with an answer (which of a line's pieces are files).
+    ask: (channel, data) => (TERM.test(channel) ? ipcRenderer.invoke(channel, data) : Promise.reject(new Error('not a terminal channel'))),
+    // Where a file dropped on the terminal is on disk, for its path to be pasted (the Mac's performDragOperation):
+    // Electron's webUtils, as a File's own path is gone. Empty for anything that isn't a file on disk.
+    pathForFile: (file) => {
+      try {
+        return webUtils.getPathForFile(file) || '';
+      } catch {
+        return '';
+      }
+    },
+  });
+}
+
+// The Ring: the middle mouse button, anywhere in the app's windows, with Ctrl as it came, or alone (a touchpad's
+// three-finger tap can be one: Windows' touchpad settings), or not at all (Settings › Shortcuts, shortcuts.js; its keys,
+// Ctrl+K as it came, are the menu's). Neither the page nor the terminal under the pointer gets that press: no orbit
+// zoom, no autoscroll, no click sent to the program. Cancelling the pointer press keeps its mouse events from coming.
+let wheelPress = false;
+let ringMouse = ['ctrl', 'plain', 'off'].includes(boot.ringMouse) ? boot.ringMouse : 'ctrl';
+ipcRenderer.on('atl:ringMouse', (_e, mode) => {
+  if (['ctrl', 'plain', 'off'].includes(mode)) ringMouse = mode;
+});
+const swallow = (e) => {
+  e.preventDefault();
+  e.stopImmediatePropagation();
+};
+if (full) {
+  window.addEventListener('pointerdown', (e) => {
+    wheelPress = e.button === 1 && (ringMouse === 'plain' || (ringMouse === 'ctrl' && e.ctrlKey));
+    if (!wheelPress) return;
+    swallow(e);
+    ipcRenderer.send('atl:wheel');
+  }, true);
+  for (const type of ['mousedown', 'pointerup', 'mouseup', 'auxclick']) {
+    window.addEventListener(type, (e) => {
+      if (e.button === 1 && wheelPress) swallow(e);
+    }, true);
+  }
+}
+
+// WKWebView draws the Mac's thin overlay scrollbars; Chromium on Windows draws wide light ones, which glare in a dark
+// page wherever it left them alone (Source Control's lists). Thin ones in the theme's colours instead: an area that
+// hides its own keeps it hidden (its rule is more specific), and the terminal keeps xterm.js's.
+webFrame.insertCSS(':where(:not(.xterm *)){scrollbar-width:thin;scrollbar-color:var(--dim2) transparent}', { cssOrigin: 'author' });
+
+// The theme: before the page draws, and again when it changes.
+let themeKey = boot.css ? webFrame.insertCSS(boot.css, { cssOrigin: 'author' }) : null;
+ipcRenderer.on('atl:theme', (_e, css) => {
+  if (themeKey) webFrame.removeInsertedCSS(themeKey);
+  themeKey = webFrame.insertCSS(css, { cssOrigin: 'author' });
+  window.dispatchEvent(new Event('themechange'));
+});
