@@ -1,0 +1,683 @@
+/* notes.pad (notes.js): one page of blocks open across the whole panel, the way a notebook lies open; no box around
+   what's written, only the panel's edge lighting up while it's being written in. */
+#p-notes { min-height: 110px; }
+#p-notes:focus-within { border-color: rgba(var(--accent-rgb), 0.6); }
+#notes { padding: 0; }
+
+/* ---------- the page ---------- */
+.np-ed { box-sizing: border-box; height: 100%; overflow-y: auto; scrollbar-width: thin; padding: 8px 12px 28px 28px; cursor: text;
+  /* Notion's default text style: its system sans (SF Pro on a Mac, Segoe UI on Windows), 13px / 1.5 (Apple macOS body size, one step above the 12px UI). In rem so the app's text size still scales it. */
+  --note-font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "Apple Color Emoji", Arial, sans-serif, "Segoe UI Emoji", "Segoe UI Symbol";
+  --note-mono: SFMono-Regular, Consolas, "Liberation Mono", Menlo, Courier, monospace;
+  font-family: var(--note-font); font-size: 0.8125rem; line-height: 1.5; font-weight: 400; letter-spacing: normal; }
+/* Blocks selected (Ctrl+A twice, or a drag from one block into another): they light up, as Notion shows them, instead
+   of the text. */
+.nb.sel { background: rgba(var(--accent-rgb), 0.16); }
+/* A drag that began in the page can't pull in the panel's header or anything else around it. */
+#p-notes, .np-win { -webkit-user-select: none; user-select: none; }
+.np-ed { -webkit-user-select: text; user-select: text; }
+.np-ed.blocksel *::selection { background: transparent; }
+/* The box that holds every block as Markdown while they're all selected: out of sight, still able to take the keys. */
+.np-clip { position: fixed; left: -10000px; top: 0; width: 10px; height: 10px; opacity: 0; pointer-events: none; }
+.nb { position: relative; display: flex; align-items: flex-start; gap: 6px; padding-left: calc(var(--ind, 0) * 20px); }
+.nb-text { flex: 1; min-width: 0; outline: none; color: var(--txt); caret-color: var(--accent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.nb-text::selection { background: rgba(var(--accent-rgb), 0.35); }
+/* The hint on an empty block: under the cursor, taking no room (it floats with no height). */
+.nb-text.is-empty::before { content: attr(data-ph); float: left; height: 0; color: var(--dim2); pointer-events: none; visibility: hidden; }
+.nb-text.is-empty:focus::before, .np-ed.blank .nb-text.is-empty::before { visibility: visible; }
+/* An empty block keeps its line while a drag across blocks has the text not editable (notes.js setEditable): an empty
+   block that isn't editable has no line box, so every empty line above the pointer folded away as the drag crossed into
+   the next block, and the text jumped up under the pointer, ending the selection lines further down. */
+.nb-text.is-empty[contenteditable="false"]::after { content: '\200b'; }
+
+.nb-h1 .nb-text, .nb-h2 .nb-text, .nb-h3 .nb-text { color: var(--hi); font-weight: 600; line-height: 1.3; }
+.nb-h1 { margin: 10px 0 2px; }
+.nb-h1 .nb-text { font-size: 1.875em; }
+.nb-h2 { margin: 8px 0 1px; }
+.nb-h2 .nb-text { font-size: 1.5em; }
+.nb-h3 { margin: 6px 0 0; }
+.nb-h3 .nb-text { font-size: 1.25em; }
+.np-ed > .nb:first-child { margin-top: 0; }
+
+.nb-mark { flex: none; display: flex; align-items: center; justify-content: center; min-width: 14px; height: 1.5em; color: var(--accent); user-select: none; }
+.nb-num .nb-mark { min-width: 18px; justify-content: flex-end; font-variant-numeric: tabular-nums; }
+.nb-cb { position: relative; box-sizing: border-box; width: 12px; height: 12px; border: 1px solid var(--accent); cursor: pointer; }
+.nb-cb:hover { box-shadow: 0 0 6px rgba(var(--accent-rgb), 0.5); }
+.nb-todo.done .nb-cb { background: var(--accent); }
+.nb-todo.done .nb-cb::after { content: ""; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border: solid var(--ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.nb-todo.done .nb-text { color: var(--dim); text-decoration: line-through; }
+.nb-quote .nb-text { padding-left: 10px; border-left: 3px solid var(--accent); color: var(--hi); }
+.nb-code { margin: 4px 0; }
+.nb-code .nb-text { padding: 7px 10px; border: 1px solid var(--line-soft); border-radius: 4px; background: var(--code-bg); color: var(--code-fg); font-family: var(--note-mono); font-size: 0.85em; line-height: 1.5; tab-size: 2; }
+.nb-divider { padding: 9px 0; cursor: default; }
+.nb-divider hr { flex: 1; margin: 0; border: 0; border-top: 1px solid var(--line); }
+/* A block from a newer Orbiterm: kept as it is, shown as a grey line with nothing to write in. */
+.nb-newer { padding: 3px 0; cursor: default; user-select: none; }
+.nb-newer-note { flex: 1; padding: 3px 8px; border: 1px dashed var(--line); border-radius: 4px; color: var(--dim); font-size: 0.9em; }
+
+/* ---------- moving a block: the grip beside it, the line where it lands ---------- */
+.np-grip { position: fixed; z-index: 2450; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 18px; height: 22px; border-radius: 5px; color: var(--dim); cursor: grab; user-select: none; -webkit-user-select: none; }
+.np-grip[hidden] { display: none; }
+.np-grip:hover, .np-moving .np-grip { background: rgba(var(--accent-rgb), 0.16); color: var(--accent); }
+.np-drop { position: fixed; z-index: 2450; height: 2px; border-radius: 1px; background: var(--accent); box-shadow: 0 0 6px rgba(var(--accent-rgb), 0.6); pointer-events: none; }
+.np-drop[hidden] { display: none; }
+.nb.moving { opacity: 0.4; }
+.np-moving, .np-moving * { cursor: grabbing !important; }
+
+/* ---------- the "/" menu ---------- */
+.np-menu {
+  position: fixed;
+  z-index: 2700;
+  box-sizing: border-box;
+  width: 270px;
+  max-height: 320px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 4px;
+  border: 1px solid rgba(var(--accent-rgb), 0.45);
+  border-radius: 8px;
+  background: linear-gradient(170deg, rgba(var(--glass-top-rgb), 0.97) 0%, rgba(var(--surface-rgb), 0.98) 60%);
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.6), 0 0 22px rgba(var(--accent-rgb), 0.18);
+  color: var(--txt);
+  font: 12px/1.35 var(--font);
+}
+.np-menu[hidden] { display: none; }
+.np-lbl { padding: 5px 8px 4px; color: var(--dim2); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; }
+.np-item { display: flex; align-items: center; gap: 9px; padding: 4px 8px; border-radius: 5px; cursor: pointer; }
+.np-item.on { background: rgba(var(--accent-rgb), 0.18); }
+.np-ic { flex: none; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 4px; background: rgba(0, 0, 0, 0.3); color: var(--hi); font-weight: 700; }
+.np-item.on .np-ic { border-color: var(--accent); color: var(--accent); }
+.np-nm { min-width: 0; }
+.np-nm b { display: block; color: var(--hi); font-weight: 600; }
+.np-nm small { display: block; overflow: hidden; color: var(--dim); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
+.np-none { padding: 6px 8px; color: var(--dim); }
+
+/* ---------- the button on the strip, and the page in a window of its own ---------- */
+.np-pop { flex: none; width: 19px; height: 19px; margin-right: 2px; padding: 0; border: 0; background: none; color: var(--dim); font: 14px/19px var(--font); cursor: pointer; }
+.np-pop:hover, .np-pop.on { color: var(--accent-soft); }
+.np-away { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 100%; color: var(--dim2); font-size: 11px; }
+.np-away button { padding: 1px 9px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
+.np-away button:hover { background: var(--accent); color: var(--ink); }
+
+.np-win {
+  position: fixed;
+  z-index: 2400;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 280px;
+  min-height: 160px;
+  max-width: 100vw;
+  max-height: 100vh;
+  overflow: hidden;
+  resize: both;
+  border-radius: 10px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 30%),
+    linear-gradient(170deg, rgb(var(--glass-top-rgb)) 0%, rgb(var(--surface-rgb)) 45%, rgb(var(--bg-rgb)) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 26px 80px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(var(--accent-rgb), 0.5), 0 0 34px rgba(var(--accent-rgb), 0.24);
+  color: var(--txt);
+  font: 12px/1.45 var(--font);
+}
+.np-win[hidden] { display: none; }
+.npw-bar { flex: none; display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 6px 0 12px; border-bottom: 1px solid rgba(var(--accent-rgb), 0.25); cursor: move; user-select: none; }
+.npw-bar .npw-name { height: 19px; max-width: 55%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.npw-meta { min-width: 0; overflow: hidden; color: var(--dim); font-size: 10.5px; white-space: nowrap; text-overflow: ellipsis; }
+.npw-x { flex: none; width: 22px; height: 22px; margin-left: auto; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--dim); font: 16px/22px var(--font); cursor: pointer; }
+.npw-x:hover { background: rgba(var(--accent-rgb), 0.18); color: var(--hi); }
+.npw-body { flex: 1; min-height: 0; }
+.np-win .np-ed { padding: 12px 18px 32px 32px; }
+
+/* one column (a narrow window): the panel takes what it holds, so the page gets a height of its own */
+@media (max-width: 920px) {
+  #p-notes .np-ed { min-height: 220px; }
+}
+
+/* ---------- the activity bar's Notes: a notepad, drawn in the lines of the icons around it ---------- */
+#activity .vs-ab .np-icon { width: 26px; height: 26px; color: var(--icon); }
+#activity .vs-ab:hover .np-icon { color: var(--icon-hi); }
+#activity .vs-ab.on .np-icon { color: var(--focus); }
+
+/* ---------- the board (the activity bar's Notes): every note a small square panel of the dashboard's own ---------- */
+#notes-view .np-boardp { flex: 1; min-width: 0; }
+#notes-view .np-board { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px 24px; }
+.np-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.np-find { box-sizing: border-box; flex: 0 1 300px; min-width: 160px; height: 24px; padding: 0 9px; border: 1px solid var(--line); outline: none; background: rgba(0, 0, 0, 0.25); color: var(--hi); font: inherit; }
+.np-find::placeholder { color: var(--dim2); }
+.np-find:focus { border-color: var(--accent); box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.3); }
+.np-gone { color: var(--dim); }
+.np-gone button { margin-left: 6px; padding: 0 8px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
+.np-gone button:hover { background: var(--accent); color: var(--ink); }
+.np-new { margin-left: auto; }
+/* Nothing on the board is text to select: a press on a note is a click or a drag, never the browser's own drag of
+   selected text (which would take the pointer away from the note before it's picked up). */
+.np-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); align-content: start; gap: 12px; -webkit-user-select: none; user-select: none; }
+.np-empty { grid-column: 1 / -1; padding: 20px 2px; color: var(--dim2); }
+
+/* A note: the panel, square, its name on the strip, and under it the note as the panel shows it, smaller. Under the
+   pointer its border lights up and it stays put, as a Notion card does: its transform is kept for sliding it across
+   the board (notes.js), which a hover's lift would fight. A finger on it holds the note (a tap or a drag), rather than
+   scrolling the board under it, which would take the pointer away mid-drag; the gaps and the scrollbar still scroll. */
+.np-tile { aspect-ratio: 1; cursor: pointer; touch-action: none; transition: border-color 0.2s, box-shadow 0.2s; }
+/* The light sweeping across its strip goes on where it was when the board is drawn anew (notes.js sets the phase),
+   rather than starting over on every note at once. */
+.panel.np-tile > header::after { animation-delay: var(--sweep-at, 0s); }
+.np-tile:hover { border-color: var(--accent-soft); }
+.np-tile:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+/* The note being written (in the panel or its window) glows. */
+.np-tile.cur { border-color: var(--accent); box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.25); }
+.np-tile > header .meta b { color: var(--accent); font-weight: 700; }
+/* The name: the strip's tag, the note's heading (H1 or H2 at its top) or its noteN. */
+.np-name { flex: none; max-width: 62%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Its trash can, always there; red under the pointer. */
+.np-del { flex: none; width: 21px; height: 19px; margin-right: 1px; padding: 0; border: 0; background: none; color: var(--dim); line-height: 19px; cursor: pointer; opacity: 0.7; }
+.np-tile:hover .np-del, .np-del:focus-visible { opacity: 1; }
+.np-del:hover { color: var(--red); }
+#notes-view .np-mini { overflow: hidden; padding: 8px 10px; font-size: 0.86em; line-height: 1.55; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, #000 80%, transparent); mask-image: linear-gradient(to bottom, #000 80%, transparent); }
+.np-hollow { color: var(--dim2); }
+.np-newt { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; aspect-ratio: 1; border: 1px dashed var(--line); background: transparent; color: var(--dim); font: inherit; cursor: pointer; transition: border-color 0.2s, background 0.2s; }
+.np-newt b { color: var(--accent); font-size: 30px; font-weight: 400; line-height: 1; }
+.np-newt:hover { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.05); color: var(--hi); }
+
+/* The trash can and the pin (codicon's), on a note on the board, its window's strip and its right-click menu. */
+.np-glyph { font: normal normal normal 14px/1 codicon; font-style: normal; vertical-align: -2px; }
+.npw-del { flex: none; width: 22px; height: 22px; margin-left: auto; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--dim); line-height: 22px; cursor: pointer; }
+.npw-del:hover { background: rgba(255, 77, 77, 0.16); color: var(--red); }
+.npw-del + .npw-x { margin-left: 2px; }
+
+/* A note in an app window of its own (note.html, the Mac): the page is the window, edge to edge; the window draws the
+   shadow, the page the rounded box and its accent edge. */
+.np-win.np-native { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; max-width: none; max-height: none; resize: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(var(--accent-rgb), 0.5); }
+/* As see-through as a terminal window (ChatWindowController.windowOpacity, 90% opaque, no frost): what's behind the note
+   shows through it the same way. */
+.np-win.np-native {
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 30%),
+    linear-gradient(170deg, rgba(var(--glass-top-rgb), 0.9) 0%, rgba(var(--surface-rgb), 0.9) 45%, rgba(var(--bg-rgb), 0.9) 100%);
+}
+/* Keep on top (the pin): first on the right, the trash can and × after it. Off, a dim pin; on, codicon's pinned in the
+   accent on a lit square, so the two states differ in shape and fill, not only in colour. Its targets are 24 px. */
+.npw-top, .npw-ai { flex: none; width: 24px; height: 24px; margin-left: auto; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--dim); line-height: 24px; cursor: pointer; }
+.npw-top:hover, .npw-ai:hover { background: rgba(var(--accent-rgb), 0.18); color: var(--hi); }
+.npw-top.on, .npw-ai.on { background: rgba(var(--accent-rgb), 0.22); color: var(--accent); }
+.npw-top.on:hover, .npw-ai.on:hover { background: rgba(var(--accent-rgb), 0.3); }
+.npw-ai + .npw-top, .npw-ai + .npw-del { margin-left: 2px; }
+/* Hidden from AI: a small quiet eye-off on the note's board card (its window and the panel light their own eye). */
+.np-aih { flex: none; margin-right: 3px; color: var(--dim); line-height: 19px; cursor: default; }
+/* The eye's tooltip (notes.js showTip): the dashboard's own tooltip look (style.css #tip), small, over everything. */
+.np-tip { position: fixed; z-index: 2800; box-sizing: border-box; max-width: calc(100vw - 12px); padding: 5px 9px; border: 1px solid var(--accent-soft); background: rgba(var(--surface-rgb), 0.94); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); box-shadow: 0 0 24px rgba(var(--accent-rgb), 0.3); color: var(--txt); font: 11px/1.4 var(--font); white-space: nowrap; pointer-events: none; }
+.np-tip[hidden] { display: none; }
+.np-tip .h { color: var(--hi); font-weight: 700; }
+.np-tip .r { margin-top: 1px; color: var(--txt); }
+.npw-top + .npw-del { margin-left: 2px; }
+.np-native .npw-ai, .np-native .npw-del, .np-native .npw-x { width: 24px; height: 24px; line-height: 24px; }
+.np-native .npw-bar button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+/* Streamer mode blurs the note as the dashboard's window did, rather than the panel's made-up to-do list. */
+html.streamer #p-notes.np-native .np-ed, html.streamer #p-notes.np-native .np-ed * { visibility: visible !important; }
+html.streamer .np-native #notes::before, html.streamer .np-native #notes::after { content: none; }
+.np-ci { display: inline-block; width: 18px; }
+.pn-ctx .np-ctx-del:hover { color: var(--red); }
+/* The Copy menu of lit blocks opens over the note's window too (np-win is z-index 2400; the dashboard's menus are 80). */
+.pn-ctx.np-lit { z-index: 2750; }
+.pn-ctx button[disabled] { opacity: 0.6; cursor: default; }
+.pn-ctx button[disabled]:hover { background: transparent; color: var(--txt); }
+
+/* A note picked up on the board (notes.js): a copy of it (np-copy) rises into the hand and follows the pointer, a
+   little larger and lifted with a shadow (np-lifted), the way Notion's board carries a card, while the note's place is
+   kept empty (np-slot) and the others slide out of its way. Let go, the copy comes down into the note's place
+   (np-landing) while the tile there waits hidden (np-coming), and the tile shows once it's in. A copy is above the
+   board but under the page's scanlines and vignette (style.css, z-index 49 and 50), as every panel is, so a note doesn't
+   brighten as it's picked up and darken as it's put down; an open note's window stays above it. Its look moves with it
+   (notes.js), never on a transition. */
+.np-tile.np-slot, .np-tile.np-coming { visibility: hidden; }
+/* A copy isn't see-through as a panel is, or the notes it's carried across would show through what's written on it. It's
+   the color a note at rest ends up with all the same: the panel's glass twice (the note's own, then the board's) on the
+   page's ground. */
+.np-tile.np-copy { position: fixed; top: 0; left: 0; z-index: 48; margin: 0; pointer-events: none; transition: none; will-change: translate, scale, transform; background: linear-gradient(var(--panel), var(--panel)), linear-gradient(var(--panel), var(--panel)), rgb(var(--bg-rgb)); }
+.np-tile.np-lifted { scale: 1.04; border-color: var(--accent); box-shadow: 0 22px 54px rgba(0, 0, 0, 0.6), 0 0 24px rgba(var(--accent-rgb), 0.35); }
+/* A note in the hand: the pointer is a closed hand wherever it goes, as on Notion's board. */
+html.np-dragging, html.np-dragging * { cursor: grabbing !important; }
+
+/* The pinned note in the panel while another note is out in its window: to read, a click to write in it again. */
+.np-peek { box-sizing: border-box; height: 100%; overflow: hidden; padding: 8px 12px; line-height: 1.6; cursor: pointer; opacity: 0.85; -webkit-mask-image: linear-gradient(to bottom, #000 80%, transparent); mask-image: linear-gradient(to bottom, #000 80%, transparent); }
+.np-peek:hover { opacity: 1; }
+
+/* The strip after an AI changed the note: "Claude edited · 2:14 PM · Undo", the whole line a button until the note changes again. */
+[data-undo]:not([data-undo=""]) { cursor: pointer; color: var(--accent); }
+[data-undo]:not([data-undo=""]):hover { text-decoration: underline; }
+
+/* ---------- links ---------- */
+/* A link: the accent, underlined; a named one keeps its brackets and address out of sight until the cursor is in it. */
+.nb-text .lk { color: var(--accent); text-decoration: underline; text-decoration-color: rgba(var(--accent-rgb), 0.5); text-underline-offset: 2px; cursor: pointer; }
+.nb-text .lk:hover { text-decoration-color: var(--accent); }
+.nb-text .lk-m:not(.open) .lk-h { display: inline-block; width: 0; height: 1px; overflow: hidden; vertical-align: top; white-space: nowrap; color: transparent; }
+.nb-text .lk-m.open .lk-h { color: var(--dim); text-decoration: none; }
+/* A very long address is cut short with an ellipsis, until the block is being written in. */
+.nb-text:not(:focus) .lk-u { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.lk-pop { position: fixed; z-index: 2800; display: flex; align-items: center; gap: 2px; max-width: min(420px, calc(100vw - 8px)); padding: 3px; border: 1px solid rgba(var(--accent-rgb), 0.45); border-radius: 8px; background: linear-gradient(170deg, rgba(var(--glass-top-rgb), 0.97) 0%, rgba(var(--surface-rgb), 0.98) 60%); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); color: var(--txt); font: 12px/1.3 var(--font); }
+.lk-pop[hidden] { display: none; }
+.lk-pop button { flex: none; padding: 4px 8px; border: 0; border-radius: 5px; background: none; color: var(--txt); font: inherit; cursor: pointer; }
+.lk-pop button:hover { background: rgba(var(--accent-rgb), 0.18); color: var(--hi); }
+.lk-pop kbd { margin-left: 6px; color: var(--dim); font: inherit; }
+.lk-pop .lk-go { min-width: 0; padding: 4px 8px; overflow: hidden; color: var(--accent); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.lk-pop input { flex: 1; min-width: 180px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px; background: rgba(0, 0, 0, 0.3); color: var(--hi); font: inherit; outline: none; }
+.lk-pop input:focus { border-color: var(--accent); }
+.lk-pop input.bad { border-color: var(--red); }
+
+/* =====================================================================================================================
+   NEW · Notes and AI (notes.js: the chip on the board, its popover, the first-time hint, the AI trace on a card).
+   Everything is a token of style.css, so every theme recolours it. Sizes in rem scale with the app's text size (zoom).
+   ===================================================================================================================== */
+:root {
+  --nai-spring: linear(0, 0.049, 0.157, 0.285, 0.411, 0.525, 0.624, 0.706, 0.772, 0.825, 0.866, 0.899, 0.924, 0.943, 0.957, 0.968, 0.976, 0.982, 0.987, 0.99, 0.993, 0.995, 0.996, 0.997, 1);
+  --nai-pop: linear(0, 0.042, 0.143, 0.275, 0.415, 0.55, 0.672, 0.774, 0.858, 0.922, 0.969, 1.001, 1.022, 1.033, 1.038, 1.038, 1.035, 1.03, 1.025, 1.02, 1.015, 1.011, 1.007, 1.004, 1);
+  --nai-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+.np-board { container: npb / inline-size; }
+.nai-cg { font: normal normal normal 14px/1 codicon; -webkit-font-smoothing: antialiased; }
+
+/* ---- the chip: the notes' settings door and their AI status, in the board's tools row, left of "+ new note" ---- */
+.np-tools .nai-chip { margin-left: auto; }
+.np-tools .nai-chip ~ .np-new { margin-left: 0; }
+.nai-chip { position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 8px; border: 1px solid var(--line); background: transparent; color: var(--dim); font: inherit; white-space: nowrap; cursor: pointer; transition: color 0.2s, border-color 0.2s, background-color 0.2s, box-shadow 0.2s; }
+.nai-chip .nai-cg { font-size: 14px; transition: transform 0.3s var(--nai-out); }
+.nai-chip:hover { color: var(--hi); border-color: var(--accent); box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.35); }
+.nai-chip:hover .nai-cg { transform: rotate(30deg); }
+.nai-chip[data-mode="read"] { border-color: rgba(var(--accent-rgb), 0.55); background: rgba(var(--accent-rgb), 0.1); color: var(--accent-soft); }
+.nai-chip[data-mode="write"] { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.18); color: var(--hi); }
+.nai-chip[data-mode="write"] .nai-cg { color: var(--accent); }
+.nai-chip[aria-expanded="true"] { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.24); color: var(--hi); box-shadow: none; }
+.nai-chip:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+/* An AI asked for the notes and was refused: one quiet dot, gone once the popover has been opened. */
+.nai-dot { position: absolute; top: -4px; right: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px rgb(var(--panel-rgb)), 0 0 8px rgba(var(--accent-rgb), 0.8); animation: nai-dot 0.4s var(--nai-pop) both; }
+.nai-dot[hidden] { display: none; }
+@keyframes nai-dot { from { transform: scale(0); } to { transform: scale(1); } }
+/* Access just turned on: the chip catches fire once. */
+.nai-chip.ignite { animation: nai-ignite 0.9s var(--nai-out); }
+@keyframes nai-ignite { 0% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0.75); } 35% { box-shadow: 0 0 22px 3px rgba(var(--accent-rgb), 0.55); } 100% { box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0); } }
+
+/* ---- the first-time hint: between the tools row and the notes, until answered (or 3 days seen) ---- */
+.nai-hint { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.625rem 0.75rem; border: 1px solid rgba(var(--accent-rgb), 0.35); border-radius: 6px; background: linear-gradient(100deg, rgba(var(--accent-rgb), 0.14) 0%, rgba(var(--accent-rgb), 0.04) 55%, rgba(var(--accent-rgb), 0) 100%); font-family: var(--font-sans); animation: nai-in 0.22s var(--nai-out) both; }
+.nai-hint.gone { overflow: hidden; animation: nai-gone 0.2s ease-in forwards; }
+@keyframes nai-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes nai-gone { to { opacity: 0; transform: translateY(-4px); } }
+.nai-orb { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 50%; background: radial-gradient(circle at 50% 42%, rgba(var(--accent-soft-rgb), 0.95) 0%, rgba(var(--accent-rgb), 0.62) 42%, rgba(var(--accent-rgb), 0) 72%); color: var(--ink); }
+.nai-orb .nai-cg { font-size: 16px; }
+.nai-hint b { display: block; color: var(--hi); font-size: 0.8125rem; font-weight: 650; line-height: 1.3; }
+.nai-hint p { margin: 0.125rem 0 0; color: var(--txt2); font-size: 0.75rem; line-height: 1.45; }
+.nai-acts { display: flex; align-items: center; gap: 0.5rem; font: var(--fs)/1.35 var(--font); }
+.nai-acts .topbtn { height: 24px; }
+.nai-no { height: 24px; padding: 0 6px; border: 0; background: none; color: var(--txt3); font: inherit; cursor: pointer; }
+.nai-no:hover { color: var(--hi); text-decoration: underline; text-underline-offset: 2px; }
+.nai-acts button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+@container npb (max-width: 34rem) {
+  .nai-hint { grid-template-columns: 2.25rem minmax(0, 1fr); align-items: start; }
+  .nai-acts { grid-column: 2; }
+}
+@container npb (max-width: 30rem) {
+  .np-find { flex: 1 1 100%; }
+}
+
+/* ---- the AI's trace on a card: a spark beside the trash can while an AI's last change stands (the strip's
+   "Claude Code edited · 2:14 PM · Undo" already exists); it sits where the hidden-from-AI eye sits ---- */
+.nai-mark { flex: none; margin-right: 3px; color: var(--accent-soft); line-height: 19px; cursor: default; }
+.nai-mark .nai-cg { font-size: 13px; vertical-align: -2px; }
+
+/* ---- the popover: under the chip, its arrow on the chip; glass, as it floats over the board ---- */
+.nai-pop { position: fixed; z-index: 2750; width: min(22.5rem, calc(100vw - 1rem)); opacity: 0; transform: translateY(-4px) scale(0.98); transform-origin: var(--ax, 90%) 0; transition: opacity 0.12s ease-in, transform 0.12s ease-in; pointer-events: none; }
+.nai-pop.in { opacity: 1; transform: none; transition: opacity 0.18s var(--nai-out), transform 0.18s var(--nai-out); pointer-events: auto; }
+.nai-pop[hidden] { display: none; }
+.nai-arrow { position: absolute; top: -6px; left: calc(var(--ax, 90%) - 6px); width: 12px; height: 12px; border: 1px solid rgba(var(--accent-rgb), 0.45); border-right: 0; border-bottom: 0; background: rgb(var(--glass-top-rgb)); transform: rotate(45deg); }
+.nai-in { box-sizing: border-box; max-height: var(--maxh, calc(100vh - 1rem)); overflow-y: auto; scrollbar-width: thin; padding: 0.875rem 1rem 0.75rem; border: 1px solid rgba(var(--accent-rgb), 0.45); border-radius: 10px; background: linear-gradient(170deg, rgba(var(--glass-top-rgb), 0.97) 0%, rgba(var(--surface-rgb), 0.98) 60%); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); box-shadow: 0 16px 44px rgba(0, 0, 0, 0.6), 0 0 22px rgba(var(--accent-rgb), 0.18); color: var(--txt); font: 0.8125rem/1.4 var(--font-sans); }
+.nai-h { margin: 0; color: var(--hi); font-size: 0.9375rem; font-weight: 650; line-height: 1.3; }
+/* An AI asked and was refused (only right after it happened) */
+.nai-asked { display: grid; grid-template-columns: 1rem minmax(0, 1fr); gap: 0.5rem; margin-top: 0.625rem; padding: 0.5rem 0.625rem; border: 1px solid rgba(var(--accent-rgb), 0.35); border-radius: 6px; background: rgba(var(--accent-rgb), 0.12); }
+.nai-asked .nai-cg { color: var(--accent); line-height: 1.25rem; }
+.nai-asked b { display: block; color: var(--hi); font-weight: 600; }
+.nai-asked small { display: block; color: var(--txt3); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+/* The question, and the three answers */
+.nai-q { margin: 0.75rem 0 0.4375rem; color: var(--txt2); }
+.nai-seg { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); height: 1.75rem; padding: 2px; border: 1px solid rgba(var(--accent-rgb), 0.45); border-radius: 7px; }
+.nai-thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / 3); border-radius: 5px; background: var(--accent); box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.45); transform: translateX(calc(var(--i, 0) * 100%)); transition: transform 0.3s var(--nai-spring); }
+.nai-seg button { position: relative; z-index: 1; min-width: 0; padding: 0 0.25rem; border: 0; border-radius: 5px; background: none; color: var(--txt3); font: 600 0.78125rem/1 var(--font-sans); white-space: nowrap; cursor: pointer; transition: color 0.2s; }
+.nai-seg button:hover { color: var(--hi); }
+.nai-seg button[aria-pressed="true"] { color: var(--ink); }
+.nai-seg button:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--hi); }
+/* Waiting for the app's answer: a thin glow runs under the answer clicked. */
+.nai-seg button.wait::after { content: ""; position: absolute; left: 20%; right: 20%; bottom: 2px; height: 2px; border-radius: 1px; background: linear-gradient(90deg, transparent, var(--accent-soft), transparent); background-size: 200% 100%; animation: nai-wait 1s linear infinite; }
+@keyframes nai-wait { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.nai-say { min-height: 1rem; margin: 0.375rem 0 0; color: var(--accent-soft); font-size: 0.75rem; }
+.nai-say:empty { display: none; }
+/* What AI can do, for the answer picked: ✓ yes, – no (never by colour alone) */
+.nai-can { margin: 0.625rem 0 0; padding: 0; list-style: none; }
+.nai-can li { display: grid; grid-template-columns: 1rem minmax(0, 1fr); gap: 0.5rem; padding: 0.15625rem 0; color: var(--dim); transition: color 0.2s; }
+.nai-can li .nai-cg { line-height: 1.125rem; color: var(--faint); }
+.nai-can li.yes { color: var(--txt); }
+.nai-can li.yes .nai-cg { color: var(--accent); }
+/* Only when the answer changes while the popover is open (never on opening it): the new ticks pop in, 40 ms apart. */
+.nai-can.anim li.yes .nai-cg { animation: nai-tick 0.32s var(--nai-pop) both; animation-delay: calc(var(--n, 0) * 40ms); }
+@keyframes nai-tick { from { transform: scale(0.5); opacity: 0; } }
+.nai-can li.always { margin-top: 0.25rem; color: var(--txt3); font-size: 0.75rem; }
+.nai-can li.always .nai-cg { color: var(--txt3); font-size: 13px; }
+/* Sections */
+.nai-eb { margin: 0.875rem 0 0.25rem; padding-top: 0.75rem; border-top: 1px solid var(--line-soft); color: var(--txt3); font: 700 0.6875rem/1 var(--font); letter-spacing: 0.12em; text-transform: uppercase; }
+.nai-row { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; align-items: center; gap: 0.625rem; padding: 0.375rem 0; }
+.nai-row + .nai-row { border-top: 1px solid var(--line-soft); }
+.nai-row.out { opacity: 0.6; }
+.nai-ic { display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid rgba(var(--accent-rgb), 0.25); border-radius: 0.5rem; background: rgba(var(--accent-rgb), 0.1); color: var(--accent-soft); }
+.nai-ic .nai-cg { font-size: 15px; }
+.nai-row b { display: block; color: var(--hi); font-weight: 600; line-height: 1.3; }
+.nai-row small { display: block; color: var(--txt3); font-size: 0.75rem; line-height: 1.35; }
+.nai-pill { display: inline-flex; align-items: center; height: 1.25rem; padding: 0 0.5rem; border: 1px solid var(--line); border-radius: 0.625rem; color: var(--dim); font: 700 0.6875rem/1 var(--font-sans); white-space: nowrap; }
+.nai-pill.read { border-color: transparent; background: rgba(var(--accent-rgb), 0.16); color: var(--accent-soft); }
+.nai-pill.write { border-color: transparent; background: var(--accent); color: var(--ink); }
+.nai-btn { height: 1.625rem; padding: 0 0.75rem; border: 1px solid var(--accent); border-radius: 5px; background: rgba(var(--accent-rgb), 0.08); color: var(--accent-soft); font: 600 0.75rem/1 var(--font-sans); white-space: nowrap; cursor: pointer; }
+.nai-btn:hover { background: var(--accent); color: var(--ink); }
+.nai-btn:disabled { opacity: 0.55; cursor: progress; }
+.nai-btn:disabled:hover { background: rgba(var(--accent-rgb), 0.08); color: var(--accent-soft); }
+.nai-link { padding: 0; border: 0; background: none; color: var(--accent-soft); font: inherit; cursor: pointer; }
+.nai-link:hover { color: var(--hi); text-decoration: underline; text-underline-offset: 2px; }
+.nai-key { display: inline-grid; place-items: center; width: 1.125rem; height: 1.125rem; margin: 0 0.125rem; border: 1px solid var(--line); border-radius: 4px; color: var(--hi); vertical-align: -0.25rem; }
+.nai-key .nai-cg { font-size: 12px; }
+.nai-hide p { margin: 0.25rem 0 0; color: var(--txt); }
+.nai-hide small { display: block; margin-top: 0.125rem; color: var(--txt3); font-size: 0.75rem; }
+.nai-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.75rem; margin-top: 0.75rem; padding-top: 0.625rem; border-top: 1px solid var(--line-soft); font-size: 0.75rem; }
+.nai-last { flex: 1 1 14rem; min-width: 0; padding: 0; border: 0; background: none; color: var(--txt3); font: inherit; text-align: left; cursor: pointer; }
+.nai-last .nai-cg { margin-right: 0.25rem; color: var(--accent); font-size: 12px; vertical-align: -1px; }
+.nai-last:hover { color: var(--hi); }
+.nai-foot .nai-link { flex: none; margin-left: auto; }
+.nai-pop button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.nai-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  .nai-pop, .nai-pop.in, .nai-thumb, .nai-chip, .nai-chip .nai-cg, .nai-can li { transition-duration: 0.01ms !important; }
+  .nai-hint, .nai-hint.gone, .nai-dot, .nai-chip.ignite, .nai-can.anim li.yes .nai-cg, .nai-seg button.wait::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+}
+/* The eye is gone while AI has no access (unless the note is hidden): the next button takes its place at the right. */
+.npw-ai[hidden] + .npw-top, .npw-ai[hidden] + .npw-del { margin-left: auto; }
+
+/* ---------- shared notes: written with friends ---------- */
+#notes { position: relative; }
+#notes.sh-on { display: flex; flex-direction: column; }
+#notes.sh-on > .np-ed { flex: 1; min-height: 0; height: auto; }
+.sh-sheet button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+/* the others' cursors and selections: a layer over the editor that takes no clicks */
+.rc-layer { position: absolute; z-index: 5; overflow: hidden; pointer-events: none; }
+.rc-sel { position: absolute; background: var(--c); opacity: 0.22; border-radius: 2px; }
+.rc-caret { position: absolute; width: 2px; margin-left: -1px; background: var(--c); border-radius: 1px; }
+.rc-caret::before { content: ''; position: absolute; top: -3px; left: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.rc-bar { position: absolute; left: 2px; width: 3px; border-radius: 2px; background: var(--c); opacity: 0.9; }
+.rc-tag { position: absolute; box-sizing: border-box; max-width: 96px; height: 12px; padding: 0 4px; overflow: hidden; border-radius: 3px 3px 3px 0; background: var(--c); color: #1a1209; font: 600 10px/12px var(--font-sans, sans-serif); white-space: nowrap; text-overflow: ellipsis; animation: rc-tag 2.2s linear forwards; }
+.rc-tag.below { border-radius: 0 3px 3px 3px; }
+.rc-tag.r { border-radius: 3px 3px 0 3px; }
+.rc-tag.below.r { border-radius: 3px 0 3px 3px; }
+.rc-tag.on { animation: none; opacity: 1; }
+@keyframes rc-tag { 0%, 91% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .rc-tag { animation-name: rc-tag-cut; } }
+@keyframes rc-tag-cut { 0%, 99.9% { opacity: 1; } 100% { opacity: 0; } }
+/* =====================================================================================================================
+   NEW · the online note (notes.js: the presence capsule, the status chip, the AI as a member of the note, the AI bar,
+   the AI's marks in the text). Tokens of style.css only, so every theme recolours it; rem, so the text size scales it.
+   ===================================================================================================================== */
+:root {
+  --np-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --np-pop: linear(0, 0.042, 0.143, 0.275, 0.415, 0.55, 0.672, 0.774, 0.858, 0.922, 0.969, 1.001, 1.022, 1.033, 1.038, 1.038, 1.035, 1.03, 1.025, 1.02, 1.015, 1.011, 1.007, 1.004, 1);
+  /* the AI's own look: molten, the bell's version tile (the brand, fixed in every theme) */
+  --np-molten: linear-gradient(155deg, #ffe08a 0%, #ffb057 28%, #f88008 62%, #b83c00 100%);
+  --np-ai-line: linear-gradient(180deg, #ffd23f, #f88008);
+  --np-glass: rgba(var(--glass-top-rgb), 0.9);
+}
+#p-notes, .np-win { container: np / inline-size; }
+
+/* ---- the capsule: who is in the note now, and the door to the share sheet (it replaces the share icon and the strip) ---- */
+.np-cap { display: inline-flex; flex: none; align-items: center; gap: 0.3125rem; height: 1.0625rem; margin-left: 0.25rem; padding: 0 0.4375rem 0 0.125rem; border: 1px solid rgba(var(--accent-rgb), 0.3); border-radius: 999px; background: rgba(var(--accent-rgb), 0.08); color: var(--txt2); font: 600 0.6875rem/1 var(--font-sans); white-space: nowrap; cursor: pointer; transition: background-color 0.12s, border-color 0.12s, color 0.12s; }
+.np-cap:hover { border-color: rgba(var(--accent-rgb), 0.65); background: rgba(var(--accent-rgb), 0.16); color: var(--hi); }
+.np-cap:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 1px; }
+.np-cap.solo { padding: 0 0.5rem 0 0.375rem; }
+.np-cap.solo svg { flex: none; width: 0.8125rem; height: 0.8125rem; color: var(--accent-soft); }
+.np-cap.dim { border-style: dashed; background: transparent; color: var(--txt3); }
+.np-cap.dim svg { color: var(--txt3); }
+.np-faces { display: inline-flex; align-items: center; }
+.np-face { position: relative; flex: none; display: inline-grid; place-items: center; width: 0.9375rem; height: 0.9375rem; margin-left: -0.1875rem; border-radius: 50%; background: var(--c); color: #1a1209; font: 750 0.5625rem/1 var(--font-sans); font-style: normal; box-shadow: 0 0 0 1.5px rgb(var(--panel-rgb)); }
+.np-faces > :first-child { margin-left: 0; }
+.np-face.more { width: auto; min-width: 0.9375rem; padding: 0 0.1875rem; border-radius: 999px; background: rgb(var(--glass-top-rgb)); color: var(--accent-pale); font-size: 0.5625rem; }
+.np-cap .who { color: var(--txt); font-weight: 600; }
+/* the last line dropped: the faces are who was here, greyed, until the line is back */
+.np-cap.stale .np-face { filter: grayscale(0.85) brightness(0.75); }
+/* the note's window has room: bigger faces, a taller capsule */
+.npw-bar .np-cap { height: 1.375rem; margin-left: auto; padding-right: 0.5rem; font-size: 0.75rem; }
+.np-cap.one { padding-right: 0.5rem; }
+.np-cap.one .np-faces { margin-right: 0.125rem; }
+.npw-bar .np-cap.solo { padding: 0 0.625rem 0 0.5rem; }
+.npw-bar .np-cap.solo svg { width: 0.9375rem; height: 0.9375rem; }
+.npw-bar .np-face { width: 1.125rem; height: 1.125rem; font-size: 0.625rem; box-shadow: 0 0 0 2px rgb(var(--glass-top-rgb)); }
+.npw-bar .np-face.more { min-width: 1.125rem; padding: 0 0.25rem; font-size: 0.625rem; }
+/* a hairline between the people and the window's own buttons (HIG Toolbars: at most three groups) */
+.np-sep { flex: none; width: 1px; height: 0.75rem; margin: 0 0.125rem; background: var(--line); }
+.npw-bar .np-sep { height: 1rem; margin: 0 0.25rem; }
+.npw-bar .np-cap ~ button { margin-left: 0; }
+.npw-bar { gap: 0.375rem; }
+.npw-bar .npw-name { margin-right: 0.25rem; }
+
+/* ---- the AI as a member of the note while it works: a molten squircle with a spark, its owner's colour as a dot ---- */
+.np-aiface { position: relative; flex: none; display: inline-grid; place-items: center; width: 0.875rem; height: 0.875rem; border-radius: 30%; background: var(--np-molten); color: var(--ink); box-shadow: 0 0 0 1.5px rgb(var(--panel-rgb)), 0 0 0.5rem rgba(var(--accent-rgb), 0.55); }
+.np-aiface .g { font: normal normal normal 0.5625rem/1 codicon; }
+.np-aiface::after { content: ""; position: absolute; right: -0.1875rem; bottom: -0.1875rem; width: 0.375rem; height: 0.375rem; border-radius: 50%; background: var(--owner); box-shadow: 0 0 0 1.5px rgb(var(--panel-rgb)); }
+.npw-bar .np-aiface { width: 1.125rem; height: 1.125rem; box-shadow: 0 0 0 2px rgb(var(--glass-top-rgb)), 0 0 0.625rem rgba(var(--accent-rgb), 0.6); }
+.npw-bar .np-aiface .g { font-size: 0.6875rem; }
+.np-faces .np-aiface + .np-face { margin-left: 0.1875rem; }
+/* an ember on its orbit while it works: Orbiterm's own sign for "busy" */
+.np-orbit { position: absolute; inset: -0.25rem; border-radius: 50%; animation: np-orbit 1.6s linear infinite; pointer-events: none; }
+.np-orbit::after { content: ""; position: absolute; top: -1px; left: 50%; width: 3px; height: 3px; margin-left: -1.5px; border-radius: 50%; background: #fff3cf; box-shadow: 0 0 3px 1px #ffd23f, 0 0 7px 2px rgba(248, 128, 8, 0.85); }
+@keyframes np-orbit { to { transform: rotate(1turn); } }
+/* waiting for the user to stop typing: a ring that runs out (10 s at most, agentApply) */
+.np-wait { position: absolute; inset: -0.25rem; border-radius: 50%; background: conic-gradient(var(--amber) calc(var(--p, 0.7) * 1turn), rgba(var(--amber-rgb), 0.16) 0); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px)); mask: radial-gradient(closest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1px)); }
+
+/* ---- the status chip: only when the line isn't fine (fine says nothing: the faces are the sign) ---- */
+.np-stat { display: inline-flex; flex: none; align-items: center; gap: 0.3125rem; color: var(--amber); font: 600 0.6875rem/1 var(--font-sans); white-space: nowrap; }
+.np-stat i { flex: none; box-sizing: border-box; width: 0.5625rem; height: 0.5625rem; border-radius: 50%; }
+.np-stat.wait i { border: 1.5px solid rgba(var(--amber-rgb), 0.3); border-top-color: var(--amber); animation: np-spin 0.9s linear infinite; }
+.np-stat.off { color: var(--txt3); }
+.np-stat.off i { border: 1.5px solid var(--txt3); }
+.np-stat.big { color: var(--red-soft); }
+.np-stat.big i { background: var(--red); }
+.np-stat small { color: var(--txt3); font-weight: 500; font-size: 1em; }
+.panel .np-stat small { display: none; }
+/* a line in trouble outranks "edited 4m ago" in the window's bar */
+.npw-bar:has(.np-stat:not([hidden])) .npw-meta { display: none; }
+@keyframes np-spin { to { transform: rotate(1turn); } }
+
+/* ---- the AI bar: floats over the note's foot while an AI works in it, and holds its result after (glass: it floats) ---- */
+.np-aibar { position: absolute; z-index: 7; left: 50%; bottom: 0.625rem; display: flex; align-items: center; gap: 0.5rem; box-sizing: border-box; width: max-content; max-width: calc(100% - 1rem); min-height: 2rem; padding: 0.25rem 0.25rem 0.25rem 0.375rem; border-radius: 999px; background: var(--np-glass); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); box-shadow: inset 0 1px 0 rgba(255, 236, 214, 0.12), 0 0 0 1px rgba(var(--accent-soft-rgb), 0.32), 0 0.75rem 2rem rgba(0, 0, 0, 0.55), 0 0 1.5rem rgba(var(--accent-rgb), 0.16); color: var(--txt2); font: 0.75rem/1.25 var(--font-sans); transform: translateX(-50%); animation: np-bar-in 0.36s var(--np-pop) both; }
+.np-aibar.text-only { padding-right: 0.875rem; }
+.np-aibar .np-aiface { width: 1.25rem; height: 1.25rem; margin: 0 0.125rem; box-shadow: 0 0 0.75rem rgba(var(--accent-rgb), 0.55); }
+.np-aibar .np-aiface .g { font-size: 0.75rem; }
+.np-aibar .np-aiface::after { width: 0.4375rem; height: 0.4375rem; box-shadow: 0 0 0 1.5px rgb(var(--glass-top-rgb)); }
+.np-aibar .t { min-width: 0; overflow: hidden; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; text-overflow: ellipsis; }
+.np-aibar button.t { cursor: pointer; }
+.np-aibar button.t:hover b { text-decoration: underline; text-underline-offset: 2px; }
+.np-aibar b { color: var(--hi); font-weight: 650; }
+.np-aibar small { flex: none; color: var(--txt3); font-size: 0.6875rem; font-variant-numeric: tabular-nums; }
+/* "is working": a light runs through the words, as Claude Code's own spinner words do */
+.np-shim { background: linear-gradient(90deg, var(--txt2) 0%, var(--txt2) 35%, var(--accent-pale) 50%, var(--txt2) 65%, var(--txt2) 100%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: np-shim 1.8s linear infinite; }
+@keyframes np-shim { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+.np-acts { flex: none; display: flex; gap: 0.25rem; }
+.np-btn { height: 1.5rem; padding: 0 0.75rem; border: 0; border-radius: 999px; font: 650 0.75rem/1 var(--font-sans); white-space: nowrap; cursor: pointer; }
+.np-btn.glass { background: rgba(255, 244, 230, 0.07); color: var(--txt); box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.38); }
+.np-btn.glass:hover { background: rgba(var(--accent-rgb), 0.2); color: var(--hi); }
+.np-btn.primary { background: linear-gradient(180deg, #ffb057, #f88008); color: var(--ink); box-shadow: inset 0 1px 0 rgba(255, 243, 207, 0.5); }
+.np-btn.primary:hover { background: linear-gradient(180deg, #ffc277, #ff9420); }
+.np-btn:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+@keyframes np-bar-in { from { opacity: 0; transform: translateX(-50%) translateY(0.5rem) scale(0.96); } }
+/* the note's last line scrolls up above the bar while it shows */
+#notes.has-bar .np-ed { padding-bottom: 3.5rem; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 4.25rem), rgba(0, 0, 0, 0.18) calc(100% - 1.75rem)); mask-image: linear-gradient(to bottom, #000 calc(100% - 4.25rem), rgba(0, 0, 0, 0.18) calc(100% - 1.75rem)); }
+@container np (max-width: 26rem) {
+  .np-aibar { left: 0.5rem; right: 0.5rem; flex-wrap: wrap; row-gap: 0.25rem; width: auto; max-width: none; border-radius: 0.875rem; transform: none; animation-name: np-bar-in-n; }
+  .np-aibar .t { flex: 1 1 auto; }
+  .np-aibar.text-only { border-radius: 999px; }
+  .np-aibar.text-only .t { flex-basis: 0; }
+  .np-acts { margin-left: auto; }
+  .np-aibar .where, .np-aibar .when { display: none; }
+  .np-btn { padding: 0 0.625rem; }
+}
+/* very narrow: the chip keeps its dot (its words in the tooltip and for VoiceOver), the window drops "edited …" */
+@container np (max-width: 21rem) {
+  .np-stat span { display: none; }
+  .npw-meta { display: none; }
+}
+@keyframes np-bar-in-n { from { opacity: 0; transform: translateY(0.5rem) scale(0.96); } }
+
+/* ---- the AI's marks in the text: a molten bar in the margin, where a friend's bar sits, and a warm wash on what it
+   wrote; a "✦ Claude Code" tag on the first one for a moment, as a cursor's name. They stay while the bar does. ---- */
+.nb.ai-mark { background: linear-gradient(90deg, rgba(var(--accent-soft-rgb), 0.11), rgba(var(--accent-soft-rgb), 0.035) 65%, transparent); border-radius: 0.25rem; }
+.ai-bar { position: absolute; left: 2px; width: 3px; border-radius: 2px; background: var(--np-ai-line); box-shadow: 0 0 6px rgba(var(--accent-rgb), 0.55); }
+.ai-bar.first::before { content: "\ec21"; position: absolute; top: -0.75rem; left: 50%; transform: translateX(-50%); color: var(--amber); font: normal normal normal 9px/1 codicon; text-shadow: 0 0 6px rgba(var(--accent-rgb), 0.9); }
+.ai-bar.soon { width: 0; border-left: 2px dashed rgba(var(--accent-soft-rgb), 0.85); border-radius: 0; background: none; box-shadow: none; }
+.ai-bar.soon.first::before { color: var(--accent-soft); text-shadow: none; }
+.ai-tag { position: absolute; display: inline-flex; align-items: center; gap: 3px; box-sizing: border-box; height: 12px; padding: 0 5px 0 3px; border-radius: 3px 3px 3px 0; background: var(--np-molten); color: var(--ink); font: 650 10px/12px var(--font-sans); white-space: nowrap; }
+.ai-tag .g { font: normal normal normal 9px/1 codicon; }
+.ai-tag.soon { background: rgba(var(--glass-top-rgb), 0.9); color: var(--accent-soft); box-shadow: inset 0 0 0 1px rgba(var(--accent-soft-rgb), 0.8); }
+/* landing: a warm light crosses each block it wrote, once; a new block rises in */
+.nb.ai-sweep::after { content: ""; position: absolute; inset: 0; border-radius: 0.25rem; background: linear-gradient(100deg, transparent 0%, transparent 35%, rgba(var(--amber-rgb), 0.32) 50%, transparent 65%, transparent 100%) 0 0 / 260% 100% no-repeat; pointer-events: none; animation: ai-sweep 0.7s var(--np-out) var(--d, 0s) both; }
+@keyframes ai-sweep { from { background-position: 100% 0; } to { background-position: -60% 0; } }
+.nb.ai-new { animation: ai-rise 0.32s var(--np-out) var(--d, 0s) both; }
+@keyframes ai-rise { from { opacity: 0; transform: translateY(0.25rem); } }
+/* what it will change once you stop typing */
+.ai-target { border-radius: 2px; background: rgba(var(--accent-soft-rgb), 0.08); text-decoration: underline dashed rgba(var(--accent-soft-rgb), 0.85); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .np-orbit, .np-shim, .np-stat.wait i { animation: none; }
+  .np-shim { color: var(--txt2); background: none; }
+  .np-aibar, .nb.ai-new, .nb.ai-sweep::after { animation-duration: 0.01ms; }
+}
+.np-face img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.np-aibar.out { animation: none; opacity: 0; transform: translateX(-50%) translateY(0.25rem); transition: opacity 0.16s ease-in, transform 0.16s ease-in; pointer-events: none; }
+@container np (max-width: 26rem) { .np-aibar.out { transform: translateY(0.25rem); } }
+.ai-tag.below { border-radius: 0 3px 3px 3px; }
+/* the sheet: who is here now, one tap to go there */
+.sh-hereNow { margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line-soft); }
+.sh-hereNow h4 { margin: 0 0 2px; color: var(--txt3); font: 650 10px/1.6 var(--font-sans, sans-serif); letter-spacing: 0.06em; text-transform: uppercase; }
+.sh-jump { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sh-jump:hover:not(:disabled) { background: rgba(var(--accent-rgb), 0.12); }
+.sh-jump:disabled { cursor: default; }
+.sh-line { margin: 0 0 8px; color: var(--txt3); }
+.np-cap[hidden], .np-stat[hidden], .np-sep[hidden], .np-aibar[hidden] { display: none; }
+.npw-bar .np-cap:not([hidden]) ~ button { margin-left: 0; }
+#p-notes > header .np-cap { margin-left: 0.25rem; }
+/* the sheet: share, who's in, leave */
+.sh-sheet { position: absolute; z-index: 20; top: 34px; right: 8px; box-sizing: border-box; width: min(330px, calc(100% - 16px)); max-height: calc(100% - 44px); overflow-y: auto; padding: 12px 14px 12px; border-radius: 10px; background: rgb(var(--surface-rgb)); box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.4), 0 18px 48px rgba(0, 0, 0, 0.55); color: var(--txt); font: 12px/1.45 var(--font-sans, sans-serif); user-select: none; scrollbar-width: thin; }
+.sh-sheet h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--hi); }
+.sh-text { margin: 0 0 10px; color: var(--txt2); font-size: 12px; }
+.sh-warn { margin: 0 0 10px; padding: 7px 9px; border-radius: 6px; background: rgba(var(--accent-rgb), 0.14); color: var(--hi); font-size: 11.5px; }
+.sh-err { margin: 6px 0; color: var(--red); font-size: 11.5px; }
+.sh-find input { box-sizing: border-box; width: 100%; height: 28px; margin-bottom: 4px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: rgba(var(--bg-rgb), 0.5); color: var(--txt); font: inherit; outline: none; user-select: text; }
+.sh-find input:focus { border-color: var(--accent); }
+.sh-friends { max-height: 150px; overflow-y: auto; margin-bottom: 8px; scrollbar-width: thin; }
+.sh-row { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 2px 4px; border-radius: 6px; cursor: default; }
+label.sh-row { cursor: pointer; }
+label.sh-row:hover { background: rgba(var(--accent-rgb), 0.1); }
+.sh-row input { accent-color: var(--accent); }
+.sh-row span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sh-row small { margin-left: 4px; color: var(--txt2); font-size: 11px; }
+.sh-row em { color: var(--txt2); font-size: 11px; font-style: normal; }
+.sh-av { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: #1a1209; font: 700 11px/1 var(--font-sans, sans-serif); font-style: normal; }
+.sh-av img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.sh-link { flex: none; min-height: 28px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--txt2); font: inherit; cursor: pointer; }
+.sh-link:hover { background: rgba(var(--accent-rgb), 0.18); color: var(--hi); }
+.sh-empty { margin: 6px 4px; color: var(--dim); }
+.sh-members { margin-bottom: 8px; }
+.sh-add { margin: 0 0 10px; }
+.sh-add summary { cursor: pointer; color: var(--accent); }
+.sh-switch { display: flex; gap: 9px; align-items: flex-start; margin: 4px 0 10px; cursor: pointer; }
+.sh-switch input { margin-top: 2px; accent-color: var(--accent); }
+.sh-switch span b { display: block; font-weight: 600; color: var(--hi); }
+.sh-switch small { display: block; color: var(--txt2); font-size: 11px; }
+.sh-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+.sh-sheet .sh-acts button { height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--txt); font: inherit; cursor: pointer; }
+.sh-sheet .sh-acts button:hover { border-color: var(--accent); color: var(--hi); }
+.sh-sheet .sh-go { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.22); color: var(--hi); }
+.sh-sheet .sh-go[disabled] { opacity: 0.45; cursor: default; }
+.sh-sheet .sh-quiet { color: var(--dim); }
+.sh-sheet .sh-danger { border-color: var(--red); color: var(--red); }
+.sh-ask { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
+.sh-ask p { margin: 0 0 8px; }
+.sh-toast { position: absolute; z-index: 30; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 12px; border-radius: 8px; background: rgb(var(--surface-rgb)); box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.4), 0 8px 24px rgba(0, 0, 0, 0.5); color: var(--txt); font-size: 11.5px; }
+.sh-toast[hidden] { display: none; }
+/* the board: the shared badge, who's here, and the invites waiting */
+.sh-badge { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; color: var(--accent); font-size: 11px; }
+.sh-here { margin-left: 6px; color: #6fdc8c; font-size: 11px; white-space: nowrap; }
+.np-invite { box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 12px; border: 1px dashed var(--accent); border-radius: 8px; background: rgba(var(--accent-rgb), 0.05); color: var(--txt); font-size: 12px; }
+.np-invite > span { display: flex; gap: 6px; }
+.sh-board-toast { margin: 0 0 10px; padding: 7px 10px; border-radius: 6px; background: rgba(var(--accent-rgb), 0.12); color: var(--hi); font-size: 11.5px; }
+
+/* ---- project notes: the board's project row, a note's project label, "move to project" in its menu ----
+   Only tokens of style.css, and the surfaces the app already has: nothing here sets a background, blur or opacity of its own
+   beyond the right-click menu's (same as .pn-ctx), so the window's transparency is left as it is. */
+.np-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 0; }
+.np-scope[hidden] { display: none; }
+.np-sc { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border: 1px solid var(--line); background: transparent; color: var(--txt3); font: inherit; white-space: nowrap; cursor: pointer; transition: color 0.2s, border-color 0.2s, background-color 0.2s; }
+.np-sc svg { flex: none; width: 12px; height: 12px; }
+.np-sc span { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
+.np-sc small { font-size: 0.9em; font-variant-numeric: tabular-nums; opacity: 0.8; }
+.np-sc:hover { color: var(--hi); border-color: var(--accent); box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.35); }
+/* The one picked is filled (shape and weight, not colour alone). */
+.np-sc[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--ink); font-weight: 700; box-shadow: none; }
+.np-sc:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.np-sc.gone span, .np-proj.gone span { color: var(--dim); text-decoration: line-through; text-decoration-color: var(--dim2); }
+.np-more .np-glyph { font-size: 12px; vertical-align: -1px; }
+/* A note's project, bottom left over the part of the note that fades out. */
+.np-proj { position: absolute; left: 8px; bottom: 7px; z-index: 1; display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; max-width: calc(100% - 16px); height: 18px; padding: 0 7px 0 6px; border: 1px solid var(--line); background: var(--panel); color: var(--txt2); font-size: 0.9em; white-space: nowrap; }
+.np-proj svg { flex: none; width: 11px; height: 11px; color: var(--accent-soft); }
+.np-proj span { overflow: hidden; text-overflow: ellipsis; }
+.np-newt small { color: var(--accent-soft); font-size: 0.9em; }
+.np-mc { margin-left: auto; padding-left: 14px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.pn-ctx .np-ci svg { width: 13px; height: 13px; vertical-align: -2px; }
+.pn-has { position: relative; display: flex; flex-direction: column; }
+.pn-has > button { display: flex; align-items: center; }
+.pn-has > button .pn-chev { margin-left: auto; padding-left: 14px; color: var(--dim); font: normal normal normal 12px/1 codicon; }
+/* The list unfolds beside the menu, as the menu itself is made (same glass, same border). */
+.pn-sub { position: absolute; top: -6px; left: calc(100% - 3px); z-index: 1; display: none; flex-direction: column; min-width: 190px; padding: 5px; border: 1px solid var(--line); border-radius: 7px; background: rgba(var(--surface-rgb), 0.92); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6), 0 0 18px rgba(var(--accent-rgb), 0.2); }
+.pn-has.left > .pn-sub { left: auto; right: calc(100% - 3px); }
+.pn-has:hover > .pn-sub, .pn-has:focus-within > .pn-sub, .pn-has.open > .pn-sub { display: flex; }
+.pn-sub button, .pn-ctx > button:has(.np-mc) { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.pn-sub button svg { flex: none; width: 12px; height: 12px; color: var(--accent-soft); }
+.pn-sub button .pn-tick { margin-left: auto; padding-left: 14px; color: var(--accent); font: normal normal normal 13px/1 codicon; }
+.pn-sub small { max-width: 220px; padding: 2px 9px 5px; color: var(--txt3); font-size: 11px; line-height: 1.4; }
+@media (prefers-reduced-motion: reduce) { .np-sc { transition: none; } }
+
+/* ---------- files in a note (notes.js: file blocks) ----------
+   A card on the notes' own surface (a faint tint of the accent over whatever is behind: nothing here is opaque or changes the
+   window's glass). A picture is drawn in place with its name and Save under it. Remove shows on hover and on keyboard focus. */
+.nb-file { padding: 4px 0; cursor: default; user-select: none; -webkit-user-select: none; }
+.nb-file .nf { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; box-sizing: border-box; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(var(--accent-rgb), 0.05); }
+.nb-file .nf:hover, .nb-file .nf:focus-within { border-color: rgba(var(--accent-rgb), 0.45); }
+.nf-icon { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; background: rgba(var(--accent-rgb), 0.16); color: var(--accent); }
+.nf-icon .np-glyph { font-size: 16px; vertical-align: 0; }
+.nf-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.nf-name { color: var(--hi); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nf-meta { color: var(--dim); font-size: 0.85em; line-height: 1.35; }
+.nf-note.warn { color: var(--red); }
+.nf-acts { flex: none; display: flex; align-items: center; gap: 6px; }
+.nf-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; box-sizing: border-box; min-width: 28px; min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--txt); font: inherit; font-size: 0.9em; cursor: pointer; }
+.nf-btn:hover { border-color: rgba(var(--accent-rgb), 0.6); color: var(--hi); }
+.nf-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.nf-btn .np-glyph { font-size: 13px; vertical-align: 0; }
+.nf-x { padding: 0 6px; opacity: 0; }
+.nb-file .nf:hover .nf-x, .nb-file .nf:focus-within .nf-x { opacity: 1; }
+.nb-file.nf-pic .nf { padding: 6px; }
+.nf-picwrap { flex: 0 0 100%; display: block; }
+.nf-img { display: block; max-width: 100%; max-height: 320px; border-radius: 6px; }
+.nb-file.nf-pic .nf-icon { display: none; }
+
+/* ---------- signing in, where a shared note asks for it (notes.js mountSignIn): the share sheet, an invite ---------- */
+.si-card, .si-inline { display: flex; flex-direction: column; gap: 10px; }
+.si-why { margin: 0; }
+.si-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.si-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; }
+.si-btn svg { flex: none; }
+.si-btn.alt { background: transparent; color: var(--txt); border: 1px solid var(--line); }
+.si-btn.alt:hover { border-color: rgba(var(--accent-rgb), 0.6); color: var(--hi); }
+.si-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.si-input { flex: 1 1 180px; min-width: 0; box-sizing: border-box; min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(var(--accent-rgb), 0.05); color: var(--txt); font: inherit; outline: none; }
+.si-input:focus-visible { border-color: rgba(var(--accent-rgb), 0.7); }
+.si-msg { margin: 0; color: var(--dim); font-size: 0.9em; }
+.sh-wait { display: block; margin-top: 1px; color: var(--dim); }
