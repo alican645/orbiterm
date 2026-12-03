@@ -14,6 +14,8 @@ window.Cloud = (() => {
     name_full: 'too many hackers use this name · try another',
     offline: "can't reach the server · try again",
     unauthorized: `this ${MACHINE} lost its sign-in · restart the app`,
+    too_many: "That's a lot of feedback for now, please try again a bit later.",
+    rate_limited: "That's a lot of feedback for now, please try again a bit later.",
   };
   const errorText = (code) => ERRORS[code] || `didn't work (${code})`;
   // The app moves the chat windows pinned above the dashboard out of the way while a menu is open.
