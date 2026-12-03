@@ -724,7 +724,10 @@ function createCloud(opts = {}) {
       if (r.status >= 200 && r.status < 300) return json ?? {};
       // Signed out (another install on this PC took the token): the heartbeat signs in again.
       if (r.status === 401 && running) beat();
-      return { error: json && typeof json.error === 'string' ? json.error : `http_${r.status}` };
+      const failure = { error: json && typeof json.error === 'string' ? json.error : `http_${r.status}` };
+      // A timed ban (403 feedback_banned) says until when; the page words it.
+      if (json && typeof json.until === 'string') failure.until = json.until;
+      return failure;
     } catch {
       return { error: 'offline' };
     }

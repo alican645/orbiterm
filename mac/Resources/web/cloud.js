@@ -17,7 +17,13 @@ window.Cloud = (() => {
     too_many: "That's a lot of feedback for now, please try again a bit later.",
     rate_limited: "That's a lot of feedback for now, please try again a bit later.",
   };
-  const errorText = (code) => ERRORS[code] || `didn't work (${code})`;
+  const errorText = (code, until) => {
+    if (code === 'feedback_banned') {
+      const t = until ? new Date(until) : null;
+      return t && !isNaN(t) ? `You can't send feedback until ${t.toLocaleString('en-US', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : "You can't send feedback anymore.";
+    }
+    return ERRORS[code] || `didn't work (${code})`;
+  };
   // The app moves the chat windows pinned above the dashboard out of the way while a menu is open.
   const tellModal = (open) => {
     try {
@@ -854,7 +860,7 @@ window.Cloud = (() => {
       const r = await Social.feedback(text);
       if (r.error) {
         send.disabled = false;
-        return say('bad', errorText(r.error));
+        return say('bad', errorText(r.error, r.until));
       }
       feedbackDraft = '';
       close();

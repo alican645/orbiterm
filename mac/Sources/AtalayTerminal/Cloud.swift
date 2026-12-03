@@ -779,7 +779,10 @@ final class Cloud {
             // Signed out (another install of this Mac took the token): the heartbeat signs in again.
             if status == 401 { Task { await self.beat() } }
             if status == 426 { UpdateWatch.shared.checkNow() }
-            return ["error": (json as? [String: Any])?["error"] as? String ?? "http_\(status)"]
+            var failure: [String: Any] = ["error": (json as? [String: Any])?["error"] as? String ?? "http_\(status)"]
+            // A timed ban (403 feedback_banned) says until when; the page words it.
+            if let until = (json as? [String: Any])?["until"] as? String { failure["until"] = until }
+            return failure
         } catch {
             return ["error": "offline"]
         }
