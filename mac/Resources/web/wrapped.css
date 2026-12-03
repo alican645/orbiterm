@@ -1,0 +1,44 @@
+/* Orbiterm Wrapped (wrapped.js): the season's story over the whole window, a 9:16 canvas in the middle. Its fonts are the
+   share card's (share-card.css: "Orbiterm Card" = Geist, "Orbiterm Card Mono" = Geist Mono SemiBold). Sizes inside the
+   story are in cqh/cqw of the stage, so the controls scale with it. */
+.wr-topbtn[hidden], .wr-root[hidden] { display: none !important; }
+.wr-topbtn { color: #ff9a1f; }
+
+.wr-root { position: fixed; inset: 0; z-index: 100000; overflow: hidden; color: #fff4e6; font-family: "Orbiterm Card", system-ui, sans-serif; -webkit-user-select: none; user-select: none; background: radial-gradient(ellipse at 50% 40%, #1a1224 0%, #050409 70%); }
+.wr-root * { box-sizing: border-box; }
+.wr-root button { font-family: "Orbiterm Card", system-ui, sans-serif; }
+.wr-x { position: absolute; top: 14px; right: 14px; z-index: 2; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 99px; background: rgba(255, 244, 230, 0.1); color: #fff4e6; display: grid; place-items: center; cursor: pointer; }
+.wr-x:hover { background: rgba(255, 244, 230, 0.2); }
+.wr-x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+
+.wr-stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); height: min(94vh, calc(94vw * 16 / 9)); aspect-ratio: 9 / 16; border-radius: 22px; overflow: hidden; background: #0c0a12; container-type: size; box-shadow: 0 30px 90px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 244, 230, 0.08); }
+.wr-cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; }
+.wr-bars { position: absolute; top: 1.4cqh; left: 3cqw; right: 3cqw; display: flex; gap: 0.8cqw; z-index: 3; pointer-events: none; }
+.wr-bar { flex: 1; height: 0.32cqh; min-height: 3px; border-radius: 99px; background: rgba(255, 244, 230, 0.32); overflow: hidden; mix-blend-mode: difference; }
+.wr-bar i { display: block; height: 100%; width: 0%; background: #fff4e6; }
+.wr-tools { position: absolute; top: 2.6cqh; right: 3cqw; display: flex; gap: 1cqh; z-index: 3; }
+.wr-ib { width: 4.4cqh; height: 4.4cqh; border-radius: 99px; border: 0; padding: 0; background: rgba(12, 10, 18, 0.4); color: #fff4e6; display: grid; place-items: center; cursor: pointer; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.wr-ib svg { width: 48%; height: 48%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.wr-share { position: absolute; bottom: 2.4cqh; left: 50%; transform: translateX(-50%); z-index: 3; border: 0; border-radius: 99px; padding: 1.1cqh 2.4cqh; background: #fff4e6; color: #0c0a12; font: 700 1.6cqh "Orbiterm Card"; cursor: pointer; display: flex; gap: 0.8cqh; align-items: center; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); }
+.wr-share svg { width: 1.8cqh; height: 1.8cqh; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.wr-endbtns { position: absolute; bottom: 2.4cqh; left: 0; right: 0; display: none; justify-content: center; gap: 1.2cqh; z-index: 3; }
+.wr-endbtns button { border: 0; border-radius: 99px; padding: 1.3cqh 2.6cqh; font: 800 1.7cqh "Orbiterm Card"; cursor: pointer; }
+.wr-save { background: #ff9a1f; color: #0c0a12; }
+.wr-again { background: rgba(255, 244, 230, 0.12); color: #fff4e6; }
+
+.wr-start { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; justify-content: flex-end; padding: 6cqh 6cqw 7cqh; background: linear-gradient(180deg, rgba(12, 10, 18, 0) 0%, rgba(12, 10, 18, 0.78) 42%, #0c0a12 72%); }
+.wr-start h1 { font: 850 6.2cqh/0.92 "Orbiterm Card"; letter-spacing: -0.035em; margin: 0 0 1.2cqh; }
+.wr-start p { font: 600 1.3cqh "Orbiterm Card Mono"; letter-spacing: 0.1em; opacity: 0.65; margin: 0 0 3cqh; text-transform: uppercase; }
+.wr-go { border: 0; border-radius: 99px; padding: 1.7cqh; font: 850 2.3cqh "Orbiterm Card"; background: #ff9a1f; color: #0c0a12; cursor: pointer; }
+.wr-keys { margin-top: 2cqh; text-align: center; font: 600 1.15cqh "Orbiterm Card Mono"; opacity: 0.45; letter-spacing: 0.06em; }
+
+.wr-sheet { position: absolute; inset: 0; z-index: 6; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 2cqh; background: rgba(5, 4, 9, 0.78); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.wr-sheet.on { display: flex; }
+.wr-ttl { font: 600 1.3cqh "Orbiterm Card Mono"; letter-spacing: 0.1em; opacity: 0.7; text-transform: uppercase; }
+.wr-shimg { height: 70cqh; aspect-ratio: 9 / 16; border-radius: 1.8cqh; box-shadow: 0 2cqh 6cqh rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 244, 230, 0.12); background: #222; }
+.wr-sheet.on .wr-shimg { animation: wr-land 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+@keyframes wr-land { from { transform: translateY(3cqh) scale(0.92); opacity: 0; } to { transform: none; opacity: 1; } }
+.wr-btns { display: flex; gap: 1cqh; }
+.wr-btns button { border: 0; border-radius: 99px; padding: 1.2cqh 2.2cqh; font: 800 1.6cqh "Orbiterm Card"; cursor: pointer; background: rgba(255, 244, 230, 0.14); color: #fff4e6; }
+.wr-btns .wr-shsave { background: #ff9a1f; color: #0c0a12; }
+.wr-shnote { height: 1.6cqh; font: 600 1.2cqh "Orbiterm Card Mono"; letter-spacing: 0.06em; opacity: 0.7; }
