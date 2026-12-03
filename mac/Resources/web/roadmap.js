@@ -8,9 +8,10 @@
 // ahead), and everyone gets the features in an order of their own (the first place draws votes too). Under the poll,
 // what the votes made: coming next, and shipped (its voters hear when it ships). The rocket's badge counts the votes you
 // haven't cast. Votes are the device's, as everything in the app: no account. The API: src/roadmap.ts.
-// The second tab, Build, is the board of tasks anyone can ask to build (a pull request, an ask Atalay answers): Open,
-// Building, In review, Shipped, with the person on each card, one sheet for a task in full, and a reward when yours is
-// merged. The API: src/build.ts.
+// One page, no tabs: the poll is the first column of the board of tasks anyone can ask to build (a pull request, an ask
+// Atalay answers), so it reads left to right as the life of a task: Vote, Open, Building, In review, Shipped, with the
+// person on each card, one sheet for a task in full, and a reward when yours is merged. A server without the Build API
+// shows the poll alone. The API: src/build.ts.
 window.Roadmap = (() => {
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const api = (method, path, body) =>
@@ -41,11 +42,10 @@ window.Roadmap = (() => {
   let celebrate = false; // the results come in for the first time: their bars grow
   let nudge = false; // a 4th tap: the line on top says what to do
   const busy = new Set();
-  let tab = stored('roadmap.tab', 'vote') === 'build' ? 'build' : 'vote';
   let B = null; // the Build API's answer: { me, open, building, review, shipped, shippedTotal }
   let lastB = ''; // B as text, so an answer that changed nothing doesn't redraw the board
   let buildFailed = false;
-  let buildGone = false; // a server without Build yet: no tabs, only the poll
+  let buildGone = false; // a server without Build yet: only the poll, no board
   let sel = 0; // the task whose sheet is open
   let reward = 0; // the merged task whose reward is on screen
   let layerHTML = '';
@@ -60,11 +60,14 @@ window.Roadmap = (() => {
 
   async function load() {
     const r = await api('GET', 'v1/roadmap');
+    const was = failed;
     failed = !r || !!r.error;
     missing = r?.error === 'Not Found';
+    // An answer that changed nothing doesn't draw the page again (the board is on it too).
+    const same = !failed && !was && !!R && JSON.stringify(r) === JSON.stringify(R);
     if (!failed) R = r;
     badge();
-    if (shown) render();
+    if (shown && !same) render();
   }
 
   // The rocket: a badge with the votes you haven't cast, and a beacon until you've looked at a new round.
@@ -85,18 +88,26 @@ window.Roadmap = (() => {
   };
 
   // ---------- the poll ----------
-  function pollHTML() {
+  // In parts, so the full page (its status and round line sit under the rows of the Vote column) and the poll alone
+  // (a server without Build) can put them where they want.
+  function pollParts(short) {
     const n = need();
     const k = used();
     const dots = Array.from({ length: n }, (_, i) => `<i class="${i < k ? 'on' : ''}"></i>`).join('');
     const status = nudge
       ? `<p class="rm-status warn"><span class="rm-dots">${dots}</span>Tap one of yours first to free a vote</p>`
       : R.revealed && k === n
-        ? `<p class="rm-status done">${CHECK}<b>Thanks for voting</b><span>· tap to change your votes</span></p>`
+        ? `<p class="rm-status done">${CHECK}<b>Thanks for voting</b>${short ? '' : '<span>· tap to change your votes</span>'}</p>`
         : `<p class="rm-status"><span class="rm-dots">${dots}</span><b>${k ? `${n - k} more` : `Choose ${n}`}</b><span>${R.revealed ? 'to use all your votes' : 'to see the results'}</span></p>`;
-    const caption = [`The ${R.round.top} most voted get built next`, R.round.endsAt ? `closes ${day(R.round.endsAt)}` : '', R.voters ? `${plural(R.voters, 'person', 'people')} voted` : '']
+    const caption = [
+      short && R.revealed && k === n ? 'Tap a row to change your votes.' : '',
+      `The ${R.round.top} most voted get built next`,
+      R.round.endsAt ? `closes ${day(R.round.endsAt)}` : '',
+      R.voters ? `${plural(R.voters, 'person', 'people')} voted` : '',
+    ]
       .filter(Boolean)
-      .join(' · ');
+      .join(' · ')
+      .replace('. · ', '. ');
     const total = R.ballot.reduce((a, i) => a + (i.votes || 0), 0);
     // Equal votes, equal place (1, 2, 2, 4): a tie on the line is on it for both.
     const rank = (it) => 1 + R.ballot.filter((o) => o.votes > it.votes).length;
@@ -116,9 +127,29 @@ window.Roadmap = (() => {
         );
       })
       .join('');
+    return { status, caption, poll: `<div class="rm-poll${R.revealed ? ' revealed' : ''}${celebrate ? ' grow' : ''}" role="group" aria-label="What should we build next?">${rows}</div>` };
+  }
+
+  // The poll alone, as a page: a server without the Build API, or while the board has not come yet.
+  function pollHTML() {
+    const p = pollParts();
+    return `<div class="rm-head"><h2>What should we build next?</h2>${p.status}<p class="rm-caption">${esc(p.caption)}</p></div>${p.poll}`;
+  }
+
+  // The first column of the board.
+  function voteColHTML() {
+    let inner;
+    let foot = '';
+    if (!R) inner = `<div class="bld-empty">${failed ? "Can't reach the server.<small>The vote comes back with the connection.</small>" : 'Loading…'}</div>`;
+    else if (!R.ballot.length) inner = '<div class="bld-empty">No vote right now.<small>The next round opens soon.</small></div>';
+    else {
+      const p = pollParts(true);
+      inner = p.poll;
+      foot = `${p.status}<p class="rm-caption">${esc(p.caption)}</p>`;
+    }
     return (
-      `<div class="rm-head"><h2>What should we build next?</h2>${status}<p class="rm-caption">${esc(caption)}</p></div>` +
-      `<div class="rm-poll${R.revealed ? ' revealed' : ''}${celebrate ? ' grow' : ''}">${rows}</div>`
+      `<section class="bld-col vb-votecol" data-s="vote" aria-label="Vote"><div class="bld-col-h"><h3>${ST.vote}Vote${R ? `<span>${R.ballot.length}</span>` : ''}</h3><p>What should we build next?</p></div>` +
+      `${inner}<div class="vb-votefoot">${foot}<button type="button" class="rm-ghost" data-act="idea" title="The good ones come up for a vote, with your name on them">Send an idea</button></div></section>`
     );
   }
 
@@ -138,41 +169,60 @@ window.Roadmap = (() => {
     );
   }
 
-  // Vote | Build: the segmented control on top of both pages.
-  function segHTML() {
-    const t = (id, label) => `<button type="button" role="tab" aria-selected="${tab === id}" data-tab="${id}">${label}</button>`;
-    return `<div class="rm-top"><div class="rm-seg" role="tablist">${t('vote', 'Vote')}${t('build', 'Build')}</div></div>`;
+  // The head of the page: what this place is, and the people on it right now. A press goes to the Building column.
+  // With fewer than two people on a task the number would read as "nobody cares", so the people who already shipped
+  // speak instead (and the press goes to Shipped); with nothing to show at all, the box is left out.
+  function builders() {
+    const seen = [];
+    for (const it of [...B.building, ...B.review].sort((a, b) => !!b.mine - !!a.mine)) {
+      const n = it.mine ? 'you' : whoName(it);
+      if (!seen.includes(n)) seen.push(n);
+    }
+    return seen;
   }
-
-  // Under the poll: a way over to the board, when there is something on it to take.
-  function inviteHTML() {
-    const n = B?.open?.length || 0;
-    if (!n) return '';
+  function listNames(a) {
+    const n = a.map((x) => (x === 'you' ? 'You' : x));
+    if (n.length > 4) return `${n.slice(0, 3).join(', ')} and ${n.length - 3} more`;
+    return n.length < 2 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`;
+  }
+  function peopleHTML() {
+    const a = builders();
+    const few = a.length < 2;
+    const done = [...new Set(B.shipped.map(whoName))];
+    const total = B.shippedTotal ?? B.shipped.length;
+    const who = few ? done : a;
+    if (!who.length) return '';
+    const line = few ? `${plural(total, 'task', 'tasks')} built by people like you` : `${a.length} people are building right now`;
+    const sub = few ? `Latest: ${esc(listNames(done))}` : esc(listNames(a));
+    const stack = `<span class="vb-stack" aria-hidden="true">${who.slice(0, 5).map((n) => av(n)).join('')}${who.length > 5 ? `<span class="vb-more">+${who.length - 5}</span>` : ''}</span>`;
     return (
-      `<div class="bld-invite"><span><b>${plural(n, 'task is', 'tasks are')} open.</b> Build one and it ships with your name on it.</span>` +
-      '<button type="button" class="bld-btn primary" data-tab="build">See the board</button></div>'
+      `<button type="button" class="vb-people" data-jump="${few ? 'shipped' : 'build'}" title="${few ? 'See what they built' : 'See what they are building'}">${stack}<span><b>${line}</b><small>${sub}</small></span>` +
+      '<svg class="vb-go" viewBox="0 0 7 12" aria-hidden="true"><path d="M1 1l5 5-5 5"/></svg></button>'
     );
   }
 
   function render() {
     if (!el) return;
-    if (buildGone) tab = 'vote';
     const body = el.querySelector('.rm-body');
     el.querySelector('.cv-rm > header .meta').textContent = buildGone ? 'vote for what comes next' : 'vote · build';
-    let html = buildGone ? '' : segHTML();
-    if (tab === 'build') html += buildHTML();
-    else {
-      if (!R) html += `<div class="mn-empty">${failed ? "can't reach the server · the Roadmap comes back with the connection" : 'loading…'}</div>`;
-      else if (!R.ballot.length) html += '<div class="rm-head"><h2>No vote right now</h2><p class="rm-caption">The next round opens soon.</p></div>' + madeHTML();
-      else html += pollHTML() + madeHTML();
-      html +=
-        inviteHTML() +
-        '<div class="rm-idea"><span><b>Have an idea?</b> The good ones come up for a vote, with your name on them.</span>' +
-        '<button type="button" class="rm-ghost" data-act="idea">Send an idea</button></div>';
-    }
+    let html;
+    if (buildGone || !B) {
+      // The poll alone: a server without Build, or the board is still on its way.
+      if (!R) html = `<div class="mn-empty">${failed ? "can't reach the server · the Roadmap comes back with the connection" : 'loading…'}</div>`;
+      else if (!R.ballot.length) html = '<div class="rm-head"><h2>No vote right now</h2><p class="rm-caption">The next round opens soon.</p></div>' + madeHTML();
+      else html = pollHTML() + madeHTML();
+      html += '<div class="rm-idea"><span><b>Have an idea?</b> The good ones come up for a vote, with your name on them.</span><button type="button" class="rm-ghost" data-act="idea">Send an idea</button></div>';
+      if (!buildGone && buildFailed) html += '<div class="mn-empty">can\'t reach the board · it comes back with the connection</div>';
+    } else html = boardHTML();
+    // The page is drawn anew: the scroll and the focus stay where they were (a vote, a card, a poll's answer).
+    const a = document.activeElement;
+    const k = a && a !== body && body.contains(a) ? ['id', 'sel', 'jump', 'act'].find((x) => a.dataset[x] != null) : null;
+    const q = k && `[data-${k}="${CSS.escape(a.dataset[k])}"]`;
+    const at = q ? [...body.querySelectorAll(q)].indexOf(a) : -1;
     const top = body.scrollTop;
     body.innerHTML = html;
     body.scrollTop = top;
+    if (at >= 0) body.querySelectorAll(q)[at]?.focus({ preventScroll: true });
     celebrate = false;
     paintLayer();
   }
@@ -186,6 +236,8 @@ window.Roadmap = (() => {
       render();
       const s = el.querySelector('.rm-status');
       s?.classList.add('shake');
+      // On the board the line is under the rows: a long ballot can have it below the window.
+      s?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       clearTimeout(vote.t);
       vote.t = setTimeout(() => {
         nudge = false;
@@ -206,6 +258,9 @@ window.Roadmap = (() => {
     busy.delete(id);
     if (!r || r.error) {
       say(r?.error === 'closed' ? 'that one just left the vote' : "couldn't save your vote · try again");
+      it.mine = !add; // as it was, even if the Roadmap can't be reached either
+      render();
+      badge();
       return load();
     }
     R = r;
@@ -228,6 +283,7 @@ window.Roadmap = (() => {
   };
   // A status icon fills up as a task moves right, so the shape says where it is and not only the colour does.
   const ST = {
+    vote: '<svg class="bld-st" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.2 9.2 8 6.4l2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     open: '<svg class="bld-st" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.6 2"/></svg>',
     build: '<svg class="bld-st" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3.5a4.5 4.5 0 0 1 0 9z" fill="currentColor"/></svg>',
     review: '<svg class="bld-st" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3.5a4.5 4.5 0 1 1-4.5 4.5H8z" fill="currentColor"/></svg>',
@@ -350,8 +406,7 @@ window.Roadmap = (() => {
     );
   }
 
-  function buildHTML() {
-    if (!B) return `<div class="mn-empty">${buildFailed ? "can't reach the server · the board comes back with the connection" : 'loading…'}</div>`;
+  function boardHTML() {
     const t = B.me?.task;
     const mineItem = t && B.building.find((i) => i.id === t.id);
     const openLine = t && !B.me.merges
@@ -361,16 +416,19 @@ window.Roadmap = (() => {
         : 'Nobody is on these yet. Ask for one.';
     const building = [...B.building].sort((a, b) => !!b.mine - !!a.mine || !!a.team - !!b.team);
     const total = B.shippedTotal ?? B.shipped.length;
+    const made = R ? madeHTML() : '';
     return (
       '<div class="bld-wrap">' +
-      '<div class="bld-head"><h1>Build Orbiterm with us</h1><p>Ask for an open task, build it, and it ships to everyone with your name on it.</p></div>' +
+      '<div class="vb-head"><div><h1>Build Orbiterm with us</h1><p>You vote for what comes next. People like you build it. It ships with their name on it.</p></div>' +
+      `${peopleHTML()}</div>` +
       (mineItem ? mineHTML(mineItem) : '') +
       '<div class="bld-board">' +
-      columnHTML('open', openLine, B.open, B.open.length, '<div class="bld-empty">Nothing open right now.<small>New tasks open after each vote.</small><button class="bld-btn" type="button" data-tab="vote">Vote on what\'s next</button></div>') +
+      voteColHTML() +
+      columnHTML('open', openLine, B.open, B.open.length, '<div class="bld-empty">Nothing open right now.<small>New tasks open after each vote.</small><button class="bld-btn" type="button" data-jump="vote">Vote on what\'s next</button></div>') +
       columnHTML('build', 'Someone is on it right now.', building, B.building.length, '<div class="bld-empty">Nobody is building right now.</div>') +
       columnHTML('review', 'Built. Waiting for a review.', B.review, B.review.length) +
       columnHTML('shipped', 'Merged. Out now, or in the next update.', B.shipped, total, '', total > B.shipped.length ? `<a class="bld-btn plain more" href="${REPO}/pulls?q=is%3Apr+is%3Amerged" target="_blank" rel="noopener noreferrer">Show all ${total}</a>` : '') +
-      '</div></div>'
+      `</div>${made ? `<div class="vb-made">${made}</div>` : ''}</div>`
     );
   }
 
@@ -495,7 +553,7 @@ window.Roadmap = (() => {
   function paintLayer() {
     const layer = el?.querySelector('.bld-layer');
     if (!layer) return;
-    const html = tab === 'build' && B ? (reward ? rewardHTML() : sel ? sheetHTML() : '') : '';
+    const html = B && !buildGone ? (reward ? rewardHTML() : sel ? sheetHTML() : '') : '';
     if (html === layerHTML) return;
     layerHTML = html;
     stopFire();
@@ -509,18 +567,24 @@ window.Roadmap = (() => {
   }
 
   function pick(id) {
+    const was = sel;
     sel = id;
     sureBack = false;
     paintLayer();
+    // A sheet closed: the focus goes back to its card (the board may have been drawn again since it opened).
+    if (!id && was) el.querySelector(`.rm-body [data-sel="${was}"]`)?.focus({ preventScroll: true });
   }
 
-  function setTab(t) {
-    if (t === tab) return;
-    tab = t;
-    store('roadmap.tab', t);
-    sel = 0;
-    render();
-    if (t === 'build') loadBuild();
+  // A press on the people box (or "Vote on what's next"): the column comes into view and says it's the one.
+  function jump(key) {
+    const col = el?.querySelector(`.bld-col[data-s=${key}]`);
+    if (!col) return;
+    col.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest', inline: 'nearest' });
+    (col.querySelector('.bld-card, .rm-opt') || col).focus?.({ preventScroll: true });
+    col.classList.remove('flash');
+    void col.offsetWidth;
+    col.classList.add('flash');
+    setTimeout(() => col.classList.remove('flash'), 1400);
   }
 
   const ASK_ERR = {
@@ -535,14 +599,14 @@ window.Roadmap = (() => {
   async function call(method, path, fail, ok) {
     if (working) return;
     working = true;
-    layerHTML = '';
+    layerHTML = null;
     paintLayer();
     const r = await api(method, path, method === 'POST' ? {} : undefined);
     working = false;
     if (!r || r.error) say(ASK_ERR[r?.error] || fail);
     else if (ok) say(ok);
     await loadBuild(true);
-    layerHTML = '';
+    layerHTML = null;
     paintLayer();
   }
 
@@ -576,8 +640,8 @@ window.Roadmap = (() => {
     if (opt) return vote(Number(opt.dataset.id));
     const a = e.target.closest('[data-act]')?.dataset;
     if (a?.act === 'idea') return window.Cloud?.openFeedback();
-    const tabBtn = e.target.closest('[data-tab]');
-    if (tabBtn) return setTab(tabBtn.dataset.tab);
+    const j = e.target.closest('[data-jump]');
+    if (j) return jump(j.dataset.jump);
     if (a?.act === 'ask') return call('POST', `v1/build/${sel}/ask`, "couldn't send your request · try again", 'asked · Atalay picks who builds it');
     if (a?.act === 'unask') return call('DELETE', `v1/build/${sel}/ask`, "couldn't take it back · try again");
     if (a?.act === 'extend') return call('POST', `v1/build/${B.me.task.id}/extend`, 'you can add 7 days once, in the last 2 days', '7 days added');
@@ -591,12 +655,12 @@ window.Roadmap = (() => {
       // A first tap asks again, a second one gives it back: it can't be undone.
       if (!sureBack) {
         sureBack = true;
-        layerHTML = '';
+        layerHTML = null;
         paintLayer();
         clearTimeout(onClick.t);
         onClick.t = setTimeout(() => {
           sureBack = false;
-          layerHTML = '';
+          layerHTML = null;
           paintLayer();
         }, 3500);
         return;
@@ -631,11 +695,13 @@ window.Roadmap = (() => {
       '<div class="body rm-body"></div><div class="bld-layer"></div></section>';
     el.addEventListener('click', onClick);
     el.addEventListener('change', onChange);
+    // Esc closes the reward or the sheet, and only that: cloud.js's Esc (on window, after this one) would also leave
+    // the page for the dashboard.
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && shown && tab === 'build') {
-        if (reward) closeReward();
-        else if (sel) pick(0);
-      }
+      if (e.key !== 'Escape' || !shown || !(reward || sel)) return;
+      e.stopPropagation();
+      if (reward) closeReward();
+      else pick(0);
     });
   }
 
