@@ -6,6 +6,16 @@ const {
   app, BaseWindow, BrowserWindow, WebContentsView, webContents, ipcMain, dialog, Menu, shell, screen, powerMonitor, nativeTheme, net,
   clipboard, ClipboardItem, nativeImage, safeStorage, protocol, session,
 } = require('electron');
+// A dialog open on a window is counted on it (`dialogsOpen`), so Ctrl+R doesn't load a page from under a question or a file picker.
+for (const name of ['showMessageBox', 'showOpenDialog', 'showSaveDialog']) {
+  const real = dialog[name].bind(dialog);
+  dialog[name] = (...args) => {
+    const w = args[0] && typeof args[0] === 'object' && typeof args[0].isDestroyed === 'function' ? args[0] : null;
+    if (!w) return real(...args);
+    w.dialogsOpen = (w.dialogsOpen || 0) + 1;
+    return real(...args).finally(() => { w.dialogsOpen--; });
+  };
+}
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -1314,6 +1324,18 @@ app.on('session-created', guardSession);
 // folder, saying which page, when, and how long until it answered again, so a freeze reported later can be placed.
 const HANG_LOG = path.join(app.getPath('userData'), 'hangs.log');
 const hungSince = new WeakMap();
+// A held Ctrl+R reloads once, not again at every key repeat, whichever window has the menu's key; a terminal's page keeps it
+// (a held Ctrl+R there is the shell's reverse search).
+app.on('web-contents-created', (_e, wc) => {
+  wc.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown' || !input.isAutoRepeat) return;
+    const keys = shortcuts.combo('reloadDashboard');
+    if (!keys || shortcuts.comboOf(input) !== keys) return;
+    if ([...chats.values()].some((c) => wc === pageOf(c.page))) return;
+    e.preventDefault();
+  });
+});
+
 function pageName(wc) {
   if (wc === pageOf(dashView)) return 'dashboard';
   if (wc === pageOf(panels.notices)) return 'notices';
@@ -1489,8 +1511,18 @@ function createDashboard() {
       if (/^https?:/.test(url)) shell.openExternal(url);
       return { action: 'deny' };
     });
-    // Reload Dashboard ended a stuck page's renderer and loaded it again already (reloadDashboard): not twice.
-    v.webContents.on('render-process-gone', () => setTimeout(() => !v.webContents.isDestroyed() && !(v === dashView && Date.now() - dashRestartedAt < 3000) && v.webContents.reload(), 500));
+    // The dashboard's page goes through dashGone (a back-off while it keeps crashing); the others start again after half a second.
+    v.webContents.on('render-process-gone', (_e, details) => {
+      if (v === dashView) return dashGone(v.webContents, details);
+      setTimeout(() => !v.webContents.isDestroyed() && v.webContents.reload(), 500);
+    });
+    // The page didn't load at all (its files unreadable for a moment): the same back-off, loading the file again.
+    v.webContents.on('did-fail-load', (_e, code, _desc, _url, isMainFrame) => {
+      // -3 is a load another one replaced; a frame of the page isn't the page.
+      if (v !== dashView || !isMainFrame || code === -3) return;
+      restoreView = false;
+      dashRetryLoad(false);
+    });
     // Ctrl+B, the Mac's ⌘B (or the keys set for it): the chats list folds its saved chats away or back (in the terminals
     // it stays the shell's). While Settings › Shortcuts records new keys, every key goes to it, not the page or the menu.
     v.webContents.on('before-input-event', (e, input) => {
@@ -1519,6 +1551,19 @@ function createDashboard() {
   dashView.webContents.loadFile(path.join(WEB, 'index.html'));
   // The text size Settings keeps, on every load (a reload starts at 100% otherwise).
   dashView.webContents.on('did-finish-load', () => {
+    // A failed load commits Chromium's error page and finishes too: that isn't the dashboard, so the retry stays and nothing is healthy.
+    if (!ownPage(dashView.webContents.getURL())) return;
+    // The view is restored by now (git.js ran with the page); the next load starts on the dashboard again.
+    restoreView = false;
+    clearTimeout(dashRetry);
+    dashRetry = null;
+    // Healthy once it has stayed up for 30 s; a crash before that cancels this and keeps the back-off.
+    clearTimeout(dashHealthy);
+    dashHealthy = setTimeout(() => {
+      dashBackoff = 1000;
+      dashCrashAt = 0;
+    }, 30000);
+    dashHealthy.unref?.();
     dashView.webContents.setZoomFactor(themes.uiScale());
     pushSide(true);
   });
@@ -2075,6 +2120,8 @@ function handleRadar(msg) {
     case 'attackSeen':
       return dashExposed();
     case 'ready':
+      reloading = false;
+      clearTimeout(reloadingTimer);
       // A reloaded page has no menu open, and starts its feed over: lines from the old one would never dissolve.
       stepAside(false);
       feedPanel.clearIfCreated();
@@ -2087,6 +2134,12 @@ function handleRadar(msg) {
       pushPower(true);
       pushDiscord();
       mcp.push();
+      // The socket stays open through a reload, so the `hello` it sent at connect is replayed: the modules that load their
+      // data on it (attack, community, notes, social) refresh.
+      {
+        const hello = cloud.lastHello();
+        if (hello) toDash(`social(${hello})`);
+      }
       mascot.pushToPages();
       // A reloaded page has Clean Up's view closed; it hears the settings (Settings › General › memory) and the line.
       cleanup.viewChanged(false);
@@ -2167,9 +2220,18 @@ function handleRadar(msg) {
     // community feed's lines (the corner window draws them).
     case 'noteWindow':
     case 'noteWindowClose':
-    case 'notesReady':
     case 'noteAiHidden':
       return noteWindows.radar(msg);
+    case 'notesReady': {
+      const r = noteWindows.radar(msg);
+      // Ctrl+R: the note windows load again once the dashboard's notes are ready (their pages give up waiting after about 10 s).
+      // Only for the page Ctrl+R started: a later crash reload doesn't reload the notes.
+      if (reloadNotes) {
+        reloadNotes = false;
+        if (Date.now() - reloadedAt < 15000) noteWindows.reloadAll();
+      }
+      return r;
+    }
     case 'feedLine':
     case 'feedOut':
     case 'feedClear':
@@ -5441,7 +5503,11 @@ function notesOf(n) {
 // ---------- the pages' calls ----------
 ipcMain.on('atl:boot', (e) => {
   // Viktoria's window asks for nothing: no theme, no fonts.
-  e.returnValue = mascot.has(e.sender) ? { mascot: true, pak: mascotAsset.isReady() } : boots.get(e.sender.id) || { css: themes.css() };
+  const boot = mascot.has(e.sender) ? { mascot: true, pak: mascotAsset.isReady() } : boots.get(e.sender.id) || { css: themes.css() };
+  // The dashboard's page loaded again by Ctrl+R opens the view it was on (preload.js).
+  // The theme and the terminal font are the current ones, not those of the window's creation (a reloaded page asks again).
+  const now = boot.mascot ? boot : { ...boot, css: themes.css(), ...(boot.look ? { look: { ...boot.look, font: termFont.current() } } : {}) };
+  e.returnValue = boot.dashboard && restoreView ? { ...now, restore: true } : now;
 });
 
 ipcMain.handle('atl:post', async (e, name, body) => {
@@ -5656,9 +5722,59 @@ function bringAllToFront() {
   if (back && !back.isDestroyed()) back.focus();
 }
 
-// Reload Dashboard (the Mac's RadarView.reload): only the page starts again; the chats run in their own windows and the
-// session host. A page that doesn't answer within 2 s is stuck, so its renderer is ended and a fresh one loads it.
-let dashRestartedAt = 0;
+// What the pages hold unsaved goes to disk first (at a quit, and at Ctrl+R): a file edited in the last second (Source
+// Control's editor saves a second after a change) and a note just typed, which the notes still out send to the dashboard's
+// page first. Done once the page says so, 2 s at most (a page that doesn't answer).
+function flushPages(wc) {
+  const saved = noteWindows.flushAll()
+    .then(() => wc.executeJavaScript('Promise.all([window.FileEditor ? FileEditor.flush() : true, window.Notes && Notes.flush ? Notes.flush() : true])'))
+    .catch(() => {});
+  return Promise.race([saved, new Promise((r) => setTimeout(r, 2000))]);
+}
+
+// True from Ctrl+R until the new dashboard page says `ready` (or 10 s have passed): a second press meanwhile does nothing,
+// so a double press can't reload again, or end a page that is only busy starting.
+let reloading = false, reloadingTimer = null;
+// Set by reloadPages; the note windows reload when the new page's notes are ready, if that comes within 15 s.
+let reloadNotes = false, reloadedAt = 0;
+// Whether the next load of the dashboard's page opens the view it was on (preload.js hands it to git.js).
+let restoreView = false;
+
+// Ctrl+R (the Mac's reloadPages): every page of the app loads again from its files, like Discord's. What the pages hold
+// unsaved goes to disk first (as at a quit). The terminals live in the session host and don't notice. The notices and the
+// friend chat panels stay (their drafts and tabs live only in the page), and the dashboard isn't brought to the front.
+function reloadPages() {
+  const wc = pageOf(dashView);
+  if (!wc || reloading || quitting || savingFiles) return;
+  // A dialog open on the dashboard (a file picker, a question) isn't taken away from under the user.
+  if (dash && dash.dialogsOpen) return;
+  reloading = true;
+  // Safety: a page that never reports ready doesn't block the next Ctrl+R for good.
+  clearTimeout(reloadingTimer);
+  reloadingTimer = setTimeout(() => { reloading = false; }, 10000);
+  flushPages(wc).then(() => {
+    if (quitting || savingFiles || (dash && dash.dialogsOpen)) {
+      reloading = false;
+      return;
+    }
+    checkPages();
+    reloadDashboard();
+    feedPanel.reloadIfCreated();
+    mascot.reloadPage();
+    // The overlay only while it is hidden (an open pie or picker would vanish under the user).
+    if (over && !over.isDestroyed() && !over.isVisible()) {
+      overReady = false;
+      over.webContents.reloadIgnoringCache();
+    }
+    // The note windows wait for the dashboard's notes to be ready again (`notesReady`).
+    reloadNotes = true;
+    reloadedAt = Date.now();
+  });
+}
+
+// The dashboard's page loads again (the Mac's RadarView.reload): only the page starts again; the chats run in their own
+// windows and the session host. A page that doesn't answer within 2 s is stuck, so its renderer is ended and a fresh one loads it.
+let killedOnPurpose = false;
 function reloadDashboard() {
   const wc = pageOf(dashView);
   if (!wc) return;
@@ -5666,16 +5782,62 @@ function reloadDashboard() {
   wc.executeJavaScript('1').then(() => {
     if (settled || wc.isDestroyed()) return;
     settled = true;
-    wc.reload();
+    // The page answered, so it comes back on the view it was on (git.js).
+    restoreView = true;
+    wc.reloadIgnoringCache();
   }, () => {});
   setTimeout(() => {
     if (settled || wc.isDestroyed()) return;
     settled = true;
-    hangLog(wc, 'not answering Reload Dashboard: its renderer ended');
-    dashRestartedAt = Date.now();
+    hangLog(wc, 'not answering Reload: its renderer ended');
+    // A page that hung may hang on its view: it comes back on the dashboard.
+    restoreView = false;
+    killedOnPurpose = true;
     wc.forcefullyCrashRenderer();
-    wc.reload();
+    wc.reloadIgnoringCache();
   }, 2000);
+}
+
+// The dashboard's page crashed. One we ended ourselves (reloadDashboard loaded it again already), or the first crash in a while,
+// loads at once; a second within 5 s waits (1 s, 2 s, ... 20 s) so a page that crashes on load can't spin. The app stays
+// up whatever happens: quitting would end every terminal.
+let dashCrashAt = 0, dashBackoff = 1000, dashRetry = null, dashHealthy = null;
+function dashGone(wc, details) {
+  if (details && details.reason === 'clean-exit') return;
+  clearTimeout(dashHealthy);
+  dashHealthy = null;
+  restoreView = false;
+  // The renderer reloadDashboard ended on purpose: it loads the page again itself, and this is no crash.
+  if (killedOnPurpose) {
+    killedOnPurpose = false;
+    return;
+  }
+  const now = Date.now();
+  // Quick: within 5 s of the last crash, or of the reload that followed it (that one waited up to `dashBackoff`).
+  const quick = dashCrashAt > 0 && now - dashCrashAt < 5000 + dashBackoff;
+  dashCrashAt = now;
+  if (!quick) {
+    if (!wc.isDestroyed()) wc.reloadIgnoringCache();
+    return;
+  }
+  dashRetryLoad(true);
+}
+
+// Loads the dashboard's page again after the back-off, which doubles for the next time (up to 20 s).
+function dashRetryLoad(fresh) {
+  clearTimeout(dashRetry);
+  const wait = dashBackoff;
+  dashBackoff = Math.min(dashBackoff * 2, 20000);
+  dashRetry = setTimeout(() => {
+    dashRetry = null;
+    const wc = pageOf(dashView);
+    if (!wc) return;
+    if (fresh) wc.reloadIgnoringCache();
+    else {
+      checkPages();
+      wc.loadFile(path.join(WEB, 'index.html')).catch(() => {});
+    }
+  }, wait);
 }
 
 function buildMenu() {
@@ -5786,7 +5948,7 @@ function buildMenu() {
             syncViktoriaMenu(); // a click flips a checkbox by itself
           },
         },
-        { label: 'Reload Dashboard', accelerator: shortcuts.accel('reloadDashboard'), click: () => reloadDashboard() },
+        { label: 'Reload', accelerator: shortcuts.accel('reloadDashboard'), click: () => reloadPages() },
         // The page that has the keys: the dashboard window's two are views, which the role doesn't reach. Development
         // only: a released app has no DevTools.
         ...(RELEASE ? [] : [{ label: 'Toggle Developer Tools', accelerator: 'CmdOrCtrl+Shift+I', click: (_i, _w, wc) => wc && wc.toggleDevTools() }]),
@@ -6120,10 +6282,7 @@ app.on('before-quit', (e) => {
     e.preventDefault();
     savingFiles = true;
     // The notes still out first: what they typed last goes to the dashboard's page, which keeps it.
-    const saved = noteWindows.flushAll()
-      .then(() => wc.executeJavaScript('Promise.all([window.FileEditor ? FileEditor.flush() : true, window.Notes && Notes.flush ? Notes.flush() : true])'))
-      .catch(() => {});
-    Promise.race([saved, new Promise((r) => setTimeout(r, 2000))]).then(() => {
+    flushPages(wc).then(() => {
       savingFiles = false;
       leave();
       app.quit();

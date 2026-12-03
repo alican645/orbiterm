@@ -792,14 +792,26 @@ final class Mascot: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     /// old one may keep the panel taking clicks; then it starts over, as the other pages do.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === self.webView else { return }
-        loaded = false
-        resetPointer()
+        restartPage()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self, weak webView] in
             MainActor.assumeIsolated {
                 guard let self, let webView, webView === self.webView else { return }
-                webView.reload()
+                webView.reloadFromOrigin()
             }
         }
+    }
+
+    /// ⌘R: her page loads again from its file, at once (no crash back-off). Nothing while she is off: there is no page.
+    func reloadPage() {
+        guard Self.isEnabled, let webView else { return }
+        restartPage()
+        webView.reloadFromOrigin()
+    }
+
+    /// What the old page held (no drag, no rect of hers, no cursor hold) is gone, so nothing of it may keep the panel taking clicks.
+    private func restartPage() {
+        loaded = false
+        resetPointer()
     }
 
     // MARK: - WKScriptMessageHandler

@@ -246,6 +246,14 @@ function createMascot(o) {
     w.loadFile(PAGE).catch(() => {});
   }
 
+  // Ctrl+R: her page loads again from its file, at once (no crash delay). Nothing while she is off: there is no page.
+  function reloadPage() {
+    if (!enabled() || !alive()) return;
+    loaded = false;
+    resetPointer();
+    win.webContents.reloadIgnoringCache();
+  }
+
   function tearDown() {
     releaseCursor();
     desk.stop();
@@ -1059,7 +1067,7 @@ function createMascot(o) {
     enabled, stored, setEnabled, mischief, setMischief, pushToPages, pushAsset, assetChanged, refresh, stop, appMouse,
     has: (wc) => alive() && win.webContents === wc,
     handle, dashboardChanged, terminalsChanged: dashboardChanged, onDisplaysChanged, focusChanged, setAsleep,
-    onThemeChooserOpened, updateWebPanels, updateSidebarRects, updateSessions, onEvents, onSocial, onTyping, updateIdle,
+    onThemeChooserOpened, updateWebPanels, updateSidebarRects, updateSessions, onEvents, onSocial, onTyping, updateIdle, reloadPage,
   };
 }
 

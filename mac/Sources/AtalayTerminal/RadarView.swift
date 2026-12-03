@@ -91,6 +91,17 @@ final class AttackBridge: NSObject, WKScriptMessageHandlerWithReply {
 final class RadarView: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
     var onMessage: (([String: Any]) -> Void)?
+    /// The web process was ended on purpose (a page that didn't answer): its death is no crash.
+    private var killedOnPurpose = false
+    /// The last crash, and how long the next reload waits (1 s, doubling to 20 s) while the page keeps failing. The app never
+    /// quits for it: that would end every terminal.
+    private var lastCrash: Date?
+    private var backoff: TimeInterval = 1
+    private var retryWork: DispatchWorkItem?
+    /// The page that finished loading counts as healthy only after it stayed up a while: one that loads and then crashes keeps
+    /// its back-off.
+    private var healthyWork: DispatchWorkItem?
+    private static let restoreScript = "window.__restoreView = true;"
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -129,14 +140,16 @@ final class RadarView: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
 
     /// The terminals' font for the pages that show code in it (Source Control, the file editor), the user's iTerm2 one,
     /// as `window.__terminalLook`; their colours are the theme's (ThemeStore).
-    static let terminalLook: String = {
+    static var terminalLook: String {
         let look = ITermLook.current
         // The font picked in Settings (TerminalFont) at launch; a pick made since, fonts.js passes on to them live.
         let family = TerminalFont.chosen ?? look?.fontName.flatMap { NSFont(name: $0, size: 13)?.familyName } ?? "Menlo"
         let value: [String: Any] = ["font": family, "size": Double(look?.fontSize ?? 13)]
         let json = (try? JSONSerialization.data(withJSONObject: value)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        return "window.__terminalLook = \(json);"
-    }()
+        return "\(terminalLookPrefix)\(json);"
+    }
+
+    private static let terminalLookPrefix = "window.__terminalLook = "
 
     /// Bundled copy inside the .app, or the source folder when run with `swift run`.
     nonisolated static func webDirectory() -> URL {
@@ -227,14 +240,23 @@ final class RadarView: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         if let body = message.body as? [String: Any] { onMessage?(body) }
     }
 
-    /// ⌘R: loads the dashboard page again. Only the page restarts; chats run in their own windows and
-    /// detached sessions and don't notice. A page that doesn't answer within 2 s is stuck, so its web
-    /// process is ended instead and WebKit starts a fresh one (see below).
+    /// ⌘R: loads the dashboard page again, from its files (not the cache). Only the page restarts; chats run in their own windows
+    /// and detached sessions and don't notice. A page that doesn't answer within 2 s is stuck, so its web process is ended
+    /// instead and WebKit starts a fresh one (see below).
     func reload() {
+        // The terminals' font may have changed since launch: the page loads with the current one.
+        let ucc = webView.configuration.userContentController
+        let others = ucc.userScripts.filter { !$0.source.hasPrefix(Self.terminalLookPrefix) }
+        ucc.removeAllUserScripts()
+        ucc.addUserScript(WKUserScript(source: Self.terminalLook, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        others.forEach(ucc.addUserScript)
         var answered = false
         webView.evaluateJavaScript("1") { [weak self] _, _ in
+            guard let self else { return }
             answered = true
-            self?.webView.reload()
+            // The page answered, so it comes back on the view it was on (git.js); never after a crash or a restart.
+            self.setRestoreView(true)
+            self.webView.reloadFromOrigin()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, !answered else { return }
@@ -242,17 +264,102 @@ final class RadarView: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
             // WebKit has no public way to end a hung page's process; its pid is SPI, checked before use.
             guard self.webView.responds(to: NSSelectorFromString("_webProcessIdentifier")),
                   let pid = (self.webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else {
-                self.webView.reload()
+                self.webView.reloadFromOrigin()
                 return
             }
-            kill(pid, SIGKILL)
+            // A page that hung may hang on its view: it comes back on the dashboard.
+            self.setRestoreView(false)
+            self.killedOnPurpose = true
+            if kill(pid, SIGKILL) != 0 {
+                self.killedOnPurpose = false
+                self.webView.reloadFromOrigin()
+            }
         }
     }
 
-    /// If WebKit's page process dies the dashboard would stay blank; load it again (it asks for a fresh init).
+    /// Whether the next load of the page restores the view it was on (a document-start script, replaced as the terminal look is).
+    private func setRestoreView(_ on: Bool) {
+        let ucc = webView.configuration.userContentController
+        let others = ucc.userScripts.filter { $0.source != Self.restoreScript }
+        guard on || others.count != ucc.userScripts.count else { return }
+        ucc.removeAllUserScripts()
+        others.forEach(ucc.addUserScript)
+        if on { ucc.addUserScript(WKUserScript(source: Self.restoreScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
+    }
+
+    /// If WebKit's page process dies the dashboard would stay blank; load it again (it asks for a fresh init). One we ended
+    /// ourselves, or the first crash in a while, reloads at once; a second within 5 s waits (1 s, 2 s, ... 20 s) so a page
+    /// that crashes on load can't spin. The app stays up whatever happens: quitting would end every terminal.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        NSLog("dashboard page: web content process ended, reloading")
-        webView.reload()
+        healthyWork?.cancel()
+        healthyWork = nil
+        setRestoreView(false)
+        if killedOnPurpose {
+            killedOnPurpose = false
+            NSLog("dashboard page: web content process ended on purpose, reloading")
+            webView.reloadFromOrigin()
+            return
+        }
+        let now = Date()
+        // Quick: within 5 s of the last crash, or of the reload that followed it (that one waited up to `backoff`).
+        let quick = lastCrash.map { now.timeIntervalSince($0) < 5 + backoff } ?? false
+        lastCrash = now
+        guard quick else {
+            NSLog("dashboard page: web content process ended, reloading")
+            webView.reloadFromOrigin()
+            return
+        }
+        NSLog("dashboard page: web content process ended again, reloading in %.0f s", backoff)
+        retryLoad(after: backoff, fromOrigin: true)
+    }
+
+    /// The page didn't load at all (its files unreadable for a moment): the same back-off, loading the file again.
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        loadFailed(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        loadFailed(error)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        setRestoreView(false)
+        retryWork?.cancel()
+        retryWork = nil
+        // Healthy once it has stayed up for 30 s; a crash before that cancels this and keeps the back-off.
+        healthyWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.backoff = 1
+                self?.lastCrash = nil
+            }
+        }
+        healthyWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
+    }
+
+    private func loadFailed(_ error: Error) {
+        let e = error as NSError
+        // A load another one replaced (-999), or a policy that cancelled it (WebKit 102), is no failure.
+        if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
+        if e.domain == "WebKitErrorDomain" && e.code == 102 { return }
+        NSLog("dashboard page: load failed (%@), trying again in %.0f s", e.localizedDescription, backoff)
+        retryLoad(after: backoff, fromOrigin: false)
+    }
+
+    private func retryLoad(after delay: TimeInterval, fromOrigin: Bool) {
+        retryWork?.cancel()
+        backoff = min(backoff * 2, 20)
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let dir = Self.webDirectory()
+                if fromOrigin { self.webView.reloadFromOrigin() }
+                else { self.webView.loadFileURL(dir.appendingPathComponent("index.html"), allowingReadAccessTo: dir) }
+            }
+        }
+        retryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// An `<input type=file>` on the page (your profile's "Choose…" picture, profile-edit.js): WebKit leaves the panel to

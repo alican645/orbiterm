@@ -3312,7 +3312,7 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
   function openAi() {
     if (WINDOW || !NA) return;
     window.Cloud?.close?.();
-    window.Cloud?.showView?.('notes');
+    window.GitView?.view('notes');
     requestAnimationFrame(() => requestAnimationFrame(() => openPop()));
   }
   function mountAi(view) {
@@ -7058,6 +7058,8 @@ const PIN = '<i class="np-glyph" aria-hidden="true"></i>';
     ask(15).then((r) => {
       if (r && 'onTop' in r) setTop(r.onTop);
       if (r && 'streamer' in r) document.documentElement.classList.toggle('streamer', !!r.streamer);
+      // The level may have changed since this window was made (a reloaded window): the app's answer is the current one.
+      if (r && r.aiMode) aiApply({ mode: r.aiMode });
       let v = null;
       try {
         v = r && typeof r.json === 'string' ? JSON.parse(r.json) : null;

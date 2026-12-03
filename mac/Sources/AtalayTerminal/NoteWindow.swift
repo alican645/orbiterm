@@ -356,9 +356,23 @@ final class NoteWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     }
 
     /// Its page's process died: loaded again, it asks the dashboard for its note anew.
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { restart() }
+
+    private func restart() {
         guard !finished else { return }
-        webView.reload()
+        webView.reloadFromOrigin()
+    }
+
+    /// ⌘R: each note window that is loaded loads its page again, after what it typed last went to the dashboard. Not one
+    /// that is closing, or has a sheet open.
+    static func reloadAll() {
+        for n in open.values where n.loaded && !n.finished && !n.closing && n.window.attachedSheet == nil {
+            n.webView.callAsyncJavaScript(flushJS, arguments: [:], in: nil, in: .page) { [weak n] _ in
+                // The window may have been closed, or a sheet opened, while the flush ran.
+                guard let n, !n.closing, n.window.attachedSheet == nil else { return }
+                n.restart()
+            }
+        }
     }
 
     // MARK: its page's messages
@@ -460,7 +474,7 @@ final class NoteWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
             guard let self, !self.finished else { return reply(["gone": true]) }
             if let json = answer?["json"] as? String {
                 self.learnShared(json)
-                reply(["json": json, "onTop": self.onTop, "streamer": Streamer.on])
+                reply(["json": json, "onTop": self.onTop, "streamer": Streamer.on, "aiMode": NotesAI.mode.rawValue])
                 if !self.loaded {
                     self.loaded = true
                     self.show(focus: self.pendingFocus ?? false)

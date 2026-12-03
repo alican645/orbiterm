@@ -33,7 +33,9 @@ const THEME = /^[a-z0-9-]{1,40}$/;
 const SOCIAL_ROUTES = ['v1/me/status', 'v1/me/activity', 'v1/me/leaderboard', 'v1/me/profile', 'v1/me/avatar', 'v1/feedback', 'v1/orb/me'];
 const SOCIAL_TREES = [
   'v1/social', 'v1/friends', 'v1/messages', 'v1/leaderboard', 'v1/notifications',
-  'v1/roadmap', 'v1/account', 'v1/auth', 'v1/settings', 'v1/badges', 'v1/releases',
+  'v1/roadmap',
+  // The Roadmap's Build board (the API's build.ts; roadmap.js loadBuild), as the Mac's CloudBridge.
+  'v1/build', 'v1/account', 'v1/auth', 'v1/settings', 'v1/badges', 'v1/releases',
   // The shared notes (share, invite, accept, remove, leave, stop; web/notes.js and social.js), as the Mac's CloudBridge.
   'v1/notes',
   // A whole screen in one answer (the API's screens.ts: a person's profile page).
@@ -825,6 +827,8 @@ function createCloud(opts = {}) {
   // once when the PC woke up (main.js) or the network came back (watchNetwork).
 
   let ws = null;
+  // The line's last `hello`, for a page that loaded again (Ctrl+R): its modules load their data on it, and the line stays open.
+  let lastHello = null;
   let opening = false;
   let delay = 2;
   let retry = null;
@@ -900,6 +904,7 @@ function createCloud(opts = {}) {
   }
 
   function deliver(e) {
+    if (e && e.type === 'hello') lastHello = JSON.stringify(e);
     try {
       onSocial(JSON.stringify(e));
     } catch (err) {
@@ -961,6 +966,7 @@ function createCloud(opts = {}) {
   function detach() {
     const t = ws;
     ws = null;
+    lastHello = null;
     clearInterval(watchdog);
     watchdog = null;
     if (!t) return;
@@ -1168,7 +1174,7 @@ function createCloud(opts = {}) {
   };
 
   // `social`: the pages' calls (the allow-list above), for a note window's page, which has no `cloud` handler (notewindow.js).
-  return { start, stop, kick, json, handle, api, social: (method, p, body) => (allowed(String(p)) ? social(String(method || 'GET'), String(p), body) : { error: 'bad_path' }), appCall, notesTicket, fileData };
+  return { start, stop, kick, json, lastHello: () => lastHello, handle, api, social: (method, p, body) => (allowed(String(p)) ? social(String(method || 'GET'), String(p), body) : { error: 'bad_path' }), appCall, notesTicket, fileData };
 }
 
 module.exports = { createCloud };

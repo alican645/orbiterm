@@ -282,6 +282,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func handleRadar(_ msg: [String: Any]) {
         switch msg["type"] as? String {
         case "ready":
+            reloading = false
             // A reloaded page has no menu open.
             for c in chats.values { c.stepBack() }
             MessagePanel.stepAside(false)
@@ -296,6 +297,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             pushDiscord()
             pushMcp()
             pushCloud()
+            // The socket stays open through a reload, so the `hello` it sent at connect is replayed: the modules that load their
+            // data on it (attack, community, notes, social) refresh.
+            if let h = Social.shared.lastHello { radar.push("social", h) }
             terminalsJSON = ""
             pushTerminals()
             radar.push("runaways", runaways.json)
@@ -356,7 +360,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if let id = msg["id"] as? String {
                 NoteWindow.close(id: id, flush: msg["flush"] as? Bool != false, deleted: msg["deleted"] as? Bool == true)
             }
-        case "notesReady": NoteWindow.notesReady()
+        case "notesReady":
+            NoteWindow.notesReady()
+            // ⌘R: the note windows load again once the dashboard's notes are ready (their pages give up waiting after about 10 s).
+            if reloadNotesWhenReady {
+                reloadNotesWhenReady = false
+                // Only for the page ⌘R started: a later crash reload doesn't reload the notes.
+                if let at = reloadedAt, Date().timeIntervalSince(at) < 15 { NoteWindow.reloadAll() }
+            }
         // A note hidden from AI or shown again (the dashboard's page): its window, if out, is told.
         case "noteAiHidden": if let id = msg["id"] as? String { NoteWindow.setAiHidden(id: id, on: msg["on"] as? Bool == true) }
         case "log": NSLog("dashboard page: %@", String(describing: msg["msg"] ?? ""))
@@ -2288,6 +2299,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self.radar.flushFiles { finish() }
         }
         RunLoop.main.add(Timer(timeInterval: 2, repeats: false) { _ in finish() }, forMode: .common)
+    }
+
+    /// True from ⌘R until the new dashboard page says `ready` (or 10 s have passed): a second press meanwhile does nothing, so a
+    /// held key or a double press can't reload again, or end a page that is only busy starting.
+    private var reloading = false
+    /// The app is quitting (its pages are being flushed): ⌘R does nothing.
+    var quitting = false
+    /// Set by `reloadPages`; the note windows reload when the new page's notes are ready, if that comes within 15 s.
+    private var reloadNotesWhenReady = false
+    private var reloadedAt: Date?
+
+    /// ⌘R: every page of the app loads again from its files, like Discord's. What the pages hold unsaved goes to disk first
+    /// (as at a quit). Terminals are native and don't notice. The notices and the friend chat panels stay (their drafts and
+    /// tabs live only in the page), and the dashboard isn't brought to the front.
+    func reloadPages() {
+        guard !reloading, !quitting, NSApp.currentEvent?.isARepeat != true else { return }
+        reloading = true
+        // Safety: a page that never reports ready doesn't block the next ⌘R for good.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.reloading = false }
+        flushFiles { [weak self] in
+            guard let self, !self.quitting else { self?.reloading = false; return }
+            WebIntegrity.check()
+            self.radar.reload()
+            FeedPanel.reloadIfCreated()
+            if Mascot.isEnabled { Mascot.shared.reloadPage() }
+            self.overlay.reloadIfHidden()
+            // The note windows wait for the dashboard's notes to be ready again (`notesReady`).
+            self.reloadNotesWhenReady = true
+            self.reloadedAt = Date()
+        }
     }
 
     /// The app quits (`relaunching`: an update's restart). Every terminal session of the app is written down for the next

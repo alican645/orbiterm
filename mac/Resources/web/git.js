@@ -1266,7 +1266,14 @@ window.GitView = (() => {
     setOpen(true);
   }
 
-  const mark = (v) => bar.querySelectorAll('.vs-ab').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  const mark = (v) => {
+    bar.querySelectorAll('.vs-ab').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+    // The view stays through ⌘R (the page loads again), as Discord keeps the channel; a cold launch opens the dashboard.
+    try {
+      if (!v || v === 'dash') sessionStorage.removeItem('radar.view');
+      else sessionStorage.setItem('radar.view', v);
+    } catch {}
+  };
   // One of the activity bar's views: Source Control's here; friends, the leaderboard, the themes and the notifications
   // in cloud.js.
   function switchTo(v) {
@@ -1281,8 +1288,9 @@ window.GitView = (() => {
     if (v === 'git') view.classList.remove('side-off');
     setOpen(v === 'git');
     if (['notes', 'friends', 'profile', 'board', 'themes', 'notifications', 'roadmap', 'cleanup'].includes(v)) {
-      window.Cloud?.showView(v);
+      // Marked first: a view that throws while drawing must not leave the saved one erased (setOpen above marked 'dash').
       mark(v);
+      window.Cloud?.showView(v);
     } else window.Cloud?.showView(null);
   }
 
@@ -1335,6 +1343,13 @@ window.GitView = (() => {
     if (!open) setOpen(true);
     await pick(FE.newFile());
   }
+
+  // A reloaded page opens the view it was on.
+  try {
+    const v = sessionStorage.getItem('radar.view');
+    // Only after a normal ⌘R the page survived (the app sets this), never after a crash or a hung page's restart.
+    if (window.__restoreView && v && v !== 'dash' && v !== 'feedback') switchTo(v);
+  } catch {}
 
   return { refresh: () => { if (shown()) load(); }, show, view: switchTo, open: () => setOpen(true), close: () => setOpen(false), openFile: openFileTab, newFile };
 })();

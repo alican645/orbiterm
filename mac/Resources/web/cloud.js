@@ -1398,7 +1398,7 @@ window.Cloud = (() => {
     setText(fq('.cv-friends .meta'), s ? `${s.friends.length} friends · ${online} online${unread ? ` · ${unread} unread` : ''}` : '');
     setText(fq('.cv-requests .meta'), requests ? `${requests} waiting for you` : '');
     if (!s) {
-      const why = S.reachable ? 'loading…' : "can't reach the server · friends come back with the connection";
+      const why = S && S.reachable ? 'loading…' : "can't reach the server · friends come back with the connection";
       setHTML(fq('.mn-friends'), `<div class="mn-empty">${why}</div>`);
       return;
     }
