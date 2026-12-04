@@ -1187,7 +1187,8 @@ window.Wrapped = (() => {
   // ---------- the entry: a card on the dashboard until the story was watched once, then an icon on the activity bar ----------
   // Nothing opens by itself. "Watched" = the start screen's button was pressed (markWatched); it is kept on this device
   // (localStorage, per season) and on the account (POST v1/wrapped/watched; `watched` in GET v1/wrapped).
-  const seenKey = (season) => `orbited.opened.${season || ''}`;
+  // A send (the admin's "Gönder" / "Tekrar gönder") has its own time (sentAt): watching belongs to that send, so a resend shows the card again.
+  const seenKey = (season, sent) => `orbited.opened.${season || ''}${sent ? `.s${sent}` : ''}`;
   let seq = 0, card = null, icon = null, justWatched = false, announced = '', liveEl = null;
   const local = (k) => { try { return localStorage.getItem(k) === '1'; } catch { return false; } };
   const keep = (k) => { try { localStorage.setItem(k, '1'); } catch {} };
@@ -1197,14 +1198,14 @@ window.Wrapped = (() => {
   const entry = () => !!live && (live.video ? !!live.src : !!live.data);
   // With a video, "watched" belongs to the version of the file that is ready (live.srcVersion): a re-rendered video (higher
   // version) is unwatched again once it is ready. Only the interactive-story fallback (no video) uses the season keys.
-  const verKey = (season, v) => `orbited.opened.${season || ''}.v${v}`;
+  const verKey = (season, v, sent) => `orbited.opened.${season || ''}.v${v}${sent ? `.s${sent}` : ''}`;
   const watched = () => {
     if (!live) return false;
     if (live.video) {
       const v = live.srcVersion || 0;
-      return live.watchedVersion >= v || local(verKey(live.season, v));
+      return live.watchedVersion >= v || local(verKey(live.season, v, live.sentAt));
     }
-    return live.watched === true || local(seenKey(live.season)) || local(`wrapped.opened.${live.season || ''}`);
+    return live.watched === true || local(seenKey(live.season, live.sentAt)) || (!live.sentAt && local(`wrapped.opened.${live.season || ''}`));
   };
 
   const PLAY = '<svg viewBox="0 0 9 10" aria-hidden="true"><path d="M1.2.5 8.3 4.6a.46.46 0 0 1 0 .8L1.2 9.5A.47.47 0 0 1 .5 9.1V.9a.47.47 0 0 1 .7-.4z"/></svg>';
@@ -1387,10 +1388,10 @@ window.Wrapped = (() => {
     if (!live || watched()) return;
     if (live.video) {
       const v = live.srcVersion || 0;
-      keep(verKey(live.season, v)); live.watchedVersion = Math.max(live.watchedVersion || 0, v); justWatched = true;
+      keep(verKey(live.season, v, live.sentAt)); live.watchedVersion = Math.max(live.watchedVersion || 0, v); justWatched = true;
       tell(live.season, v);
     } else {
-      keep(seenKey(live.season)); live.watched = true; justWatched = true;
+      keep(seenKey(live.season, live.sentAt)); live.watched = true; justWatched = true;
       tell(live.season);
     }
   }
@@ -1398,9 +1399,10 @@ window.Wrapped = (() => {
   // the API still says not watched and the account is the same one (an `account` event forgets it).
   let unsent = null; // { season, version? }
   function tell(season, version) {
-    const mine = unsent = version ? { season, version } : { season };
+    const body = version ? { season, version } : { season };
+    const mine = unsent = { ...body, sentAt: live?.sentAt || 0 };
     try {
-      Promise.resolve(window.Social?.call?.('POST', 'v1/wrapped/watched', mine))
+      Promise.resolve(window.Social?.call?.('POST', 'v1/wrapped/watched', body))
         .then((r) => { if (r && !r.error && unsent === mine) unsent = null; }, () => {});
     } catch {}
   }
@@ -1425,16 +1427,19 @@ window.Wrapped = (() => {
       if (my !== seq) return;
       if (!vid || vid.state === 'none' || (vid.state === 'failed' && vid.error === 'bad_video')) { video = null; vid = null; }
     }
-    live = ok ? { season: String(r.season || ''), data: obj(r.data) ? r.data : null, watched: r.watched === true, video, src: '', srcVersion: 0, watchedVersion: 0 } : null;
+    live = ok ? { season: String(r.season || ''), data: obj(r.data) ? r.data : null, watched: r.watched === true, sentAt: ok ? Date.parse(r.sentAt) || 0 : 0, video, src: '', srcVersion: 0, watchedVersion: 0 } : null;
     const same = !!live && !!was && was.season === live.season;
+    // A new send (another sentAt) starts unwatched: nothing carries over from before it.
+    const sameSend = same && was.sentAt === live.sentAt;
+    if (live && unsent && unsent.season === live.season && unsent.sentAt !== live.sentAt) unsent = null;
     if (live && video) {
       const vn = (x) => Number(x) || 0;
       if (vid && vid.state === 'ready' && vid.src) { live.src = vid.src; live.srcVersion = vn(vid.version != null ? vid.version : video.version); }
       // the file from before stays playable while a newer render downloads
       else if (same && was.video) { live.src = was.src; live.srcVersion = was.srcVersion; }
-      live.watchedVersion = Math.max(same ? vn(was.watchedVersion) : 0, vn(r.watchedVersion), r.watched === true ? vn(video.version) : 0);
+      live.watchedVersion = Math.max(sameSend ? vn(was.watchedVersion) : 0, vn(r.watchedVersion), r.watched === true ? vn(video.version) : 0);
     }
-    if (live && !video && same && was.watched) live.watched = true;
+    if (live && !video && sameSend && was.watched) live.watched = true;
     if (live && unsent && unsent.season === live.season) {
       const srv = Math.max(Number(r.watchedVersion) || 0, r.watched === true && video ? Number(video.version) || 0 : 0);
       const done = unsent.version ? srv >= unsent.version : r.watched === true;
