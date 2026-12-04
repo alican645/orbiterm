@@ -887,8 +887,9 @@ final class CloudBridge: NSObject, WKScriptMessageHandlerWithReply {
         // A fragment or a ';' parameter isn't sent as part of the path, so what's checked below wouldn't be what goes
         // out ("v1/account/signout#" reached sign-out).
         guard !path.contains("#"), !path.contains(";") else { return false }
-        // v1/orb/me: your ORB and its last moves (the API's orb.ts; social.js loadOrb).
-        let routes = ["v1/me/status", "v1/me/activity", "v1/me/leaderboard", "v1/me/profile", "v1/me/avatar", "v1/feedback", "v1/orb/me"]
+        // v1/orb/me: your ORB and its last moves (the API's orb.ts; social.js loadOrb). v1/wrapped: the season's Wrapped,
+        // read only (the API's wrapped.ts; wrapped.js).
+        let routes = ["v1/me/status", "v1/me/activity", "v1/me/leaderboard", "v1/me/profile", "v1/me/avatar", "v1/feedback", "v1/orb/me", "v1/wrapped"]
         let trees = ["v1/social", "v1/friends", "v1/messages", "v1/leaderboard", "v1/notifications", "v1/roadmap", "v1/account", "v1/auth",
                      // The Roadmap's Build board (the API's build.ts; roadmap.js loadBuild).
                      "v1/build",
