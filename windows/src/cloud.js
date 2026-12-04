@@ -30,12 +30,13 @@ const THEME = /^[a-z0-9-]{1,40}$/;
 // Only the friends, messages, notifications, feedback, Roadmap, account, sign-in, settings-sync, badges and releases endpoints,
 // as the Mac's CloudBridge allows them; the pages never reach anything else with the token.
 // v1/me/profile and v1/me/avatar: Settings → PROFILE's links and picture (profile.js). v1/orb/me: your ORB (social.js loadOrb).
-const SOCIAL_ROUTES = ['v1/me/status', 'v1/me/activity', 'v1/me/leaderboard', 'v1/me/profile', 'v1/me/avatar', 'v1/feedback', 'v1/orb/me'];
+// v1/me/sanctions and v1/appeals: the restriction screen and its appeal (cloud.js).
+const SOCIAL_ROUTES = ['v1/me/status', 'v1/me/activity', 'v1/me/leaderboard', 'v1/me/profile', 'v1/me/avatar', 'v1/feedback', 'v1/orb/me', 'v1/me/sanctions'];
 const SOCIAL_TREES = [
   'v1/social', 'v1/friends', 'v1/messages', 'v1/leaderboard', 'v1/notifications',
   'v1/roadmap',
   // The Roadmap's Build board (the API's build.ts; roadmap.js loadBuild), as the Mac's CloudBridge.
-  'v1/build', 'v1/account', 'v1/auth', 'v1/settings', 'v1/badges', 'v1/releases',
+  'v1/build', 'v1/account', 'v1/auth', 'v1/settings', 'v1/badges', 'v1/releases', 'v1/appeals',
   // The shared notes (share, invite, accept, remove, leave, stop; web/notes.js and social.js), as the Mac's CloudBridge.
   'v1/notes',
   // A whole screen in one answer (the API's screens.ts: a person's profile page).
@@ -322,6 +323,9 @@ function createCloud(opts = {}) {
     xp: settings.xp && typeof settings.xp === 'object' ? settings.xp : null,
     // Settings → Privacy, "share my token counts": off, this PC sends the API no token counts at all (sendUsage).
     shareTokens: settings.shareTokens !== false,
+    // The account is suspended (the heartbeat answered 403 account_suspended): the page shows why and until when
+    // (cloud.js, from v1/me/sanctions, which a suspended account can still reach).
+    suspended: false,
   };
   let running = false;
 
@@ -334,7 +338,7 @@ function createCloud(opts = {}) {
       update: null, updating: null, updateError: null, nameError: S.nameError,
       updateReady: false, updateRightAway: S.updateRightAway, checking: S.checking, checkedAt: S.checkedAt,
       xpPaused: S.xpPaused, xp: S.xp, orb: S.orb,
-      shareTokens: S.shareTokens,
+      shareTokens: S.shareTokens, suspended: S.suspended,
     };
   }
 
@@ -400,6 +404,7 @@ function createCloud(opts = {}) {
       // No name (nor tag) yet: a token from `begin`, before signing in or picking one.
       if (!(a.hackerName === null || a.hackerName === undefined || typeof a.hackerName === 'string') || !Number.isInteger(a.online)) throw new Error('unexpected answer');
     } catch (e) {
+      if (e.status === 403 && e.code === 'account_suspended') return set({ reachable: true, suspended: true });
       if (e.status !== 401) return set({ reachable: false });
       // The token isn't valid anymore: start over.
       saveToken(null);
@@ -425,7 +430,7 @@ function createCloud(opts = {}) {
     set({
       reachable: true, registered: true, hackerName: name, tag, online: a.online, working: Number.isInteger(a.working) ? a.working : null,
       xp: a.xp && typeof a.xp === 'object' ? a.xp : S.xp, xpPaused: a.xpPaused === true,
-      orb: a.orb && typeof a.orb === 'object' ? a.orb : S.orb,
+      orb: a.orb && typeof a.orb === 'object' ? a.orb : S.orb, suspended: false,
     });
     // Without a name the API takes none yet: they wait for the account it signs in to. Not awaited: the first read of
     // every transcript and the POSTs can take minutes, and the beat must stay free meanwhile.

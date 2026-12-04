@@ -102,6 +102,9 @@ final class Cloud {
         var updateError: String?
         /// Why the API refused a name picked offline ("name_full", …), for the page to show once.
         var nameError: String?
+        /// The account is suspended (the heartbeat answered 403 account_suspended): the page shows why and until when
+        /// (cloud.js, from v1/me/sanctions, which a suspended account can still reach).
+        var suspended = false
         var xp: XP?
         /// Your ORB (CONTRACT v3), as the heartbeat answers it: units of 1/10000 ORB.
         var orb: Orb?
@@ -277,6 +280,7 @@ final class Cloud {
             s.xp = a.xp ?? s.xp
             s.xpPaused = a.xpPaused ?? false
             s.orb = a.orb ?? s.orb
+            s.suspended = false
             state = s
             noteForce(s.update)
             if let u = state.update { prepareUpdate(u) }
@@ -288,6 +292,9 @@ final class Cloud {
             // The token isn't valid anymore: start over.
             self.token = nil
             await identify()
+        } catch Failure.status(403, "account_suspended") {
+            state.reachable = true
+            state.suspended = true
         } catch {
             state.reachable = false
         }
@@ -834,6 +841,8 @@ final class Cloud {
     }
 
     private enum Failure: Error { case status(Int, String) }
+    /// A suspended account's heartbeat answer: 403 account_suspended, still with the update offer.
+    private struct Suspended: Decodable { let update: Release? }
 
     private func call<T: Decodable>(_ method: String, _ path: String, body: [String: Any]? = nil, token: String? = nil) async throws -> T {
         var req = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: 15)
@@ -851,6 +860,8 @@ final class Cloud {
         guard (200..<300).contains(status) else {
             if status == 426 { UpdateWatch.shared.checkNow() }
             let code = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String ?? ""
+            // Suspended, the app still takes its updates (routes.ts device()).
+            if status == 403, code == "account_suspended", let u = (try? JSONDecoder().decode(Suspended.self, from: data))?.update { offerUpdate(u) }
             throw Failure.status(status, code)
         }
         return try JSONDecoder().decode(T.self, from: data)
@@ -870,7 +881,7 @@ extension Cloud {
             "updateReady": s.updateReady, "updateRightAway": s.updateRightAway, "checking": s.checking,
             "checkedAt": s.checkedAt.map { $0.timeIntervalSince1970 * 1000 } ?? NSNull(), "xpPaused": s.xpPaused,
             "xp": s.xp.flatMap { try? JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) } ?? NSNull(),
-            "shareTokens": s.shareTokens,
+            "shareTokens": s.shareTokens, "suspended": s.suspended,
             "orb": s.orb.flatMap { try? JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) } ?? NSNull(),
         ]
     }
@@ -888,11 +899,12 @@ final class CloudBridge: NSObject, WKScriptMessageHandlerWithReply {
         // out ("v1/account/signout#" reached sign-out).
         guard !path.contains("#"), !path.contains(";") else { return false }
         // v1/orb/me: your ORB and its last moves (the API's orb.ts; social.js loadOrb).
-        let routes = ["v1/me/status", "v1/me/activity", "v1/me/leaderboard", "v1/me/profile", "v1/me/avatar", "v1/feedback", "v1/orb/me"]
+        // v1/me/sanctions and v1/appeals: the restriction screen and its appeal (cloud.js).
+        let routes = ["v1/me/status", "v1/me/activity", "v1/me/leaderboard", "v1/me/profile", "v1/me/avatar", "v1/feedback", "v1/orb/me", "v1/me/sanctions"]
         let trees = ["v1/social", "v1/friends", "v1/messages", "v1/leaderboard", "v1/notifications", "v1/roadmap", "v1/account", "v1/auth",
                      // The Roadmap's Build board (the API's build.ts; roadmap.js loadBuild).
                      "v1/build",
-                     "v1/settings", "v1/badges", "v1/releases", "v1/notes",
+                     "v1/settings", "v1/badges", "v1/releases", "v1/notes", "v1/appeals",
                      // A whole screen in one answer (the API's screens.ts: a person's profile page).
                      "v1/screens"]
         guard routes.contains(path) || trees.contains(where: { path == $0 || path.hasPrefix($0 + "/") || path.hasPrefix($0 + "?") }),
