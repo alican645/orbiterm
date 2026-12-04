@@ -287,9 +287,22 @@ const Card = (() => {
     });
     const nx = P + AV + 36;
     const nmax = W - P - (bw ? bw + 32 : 0) - nx;
+    // The #tag follows the name, smaller and quieter, as on the board: Name#1234 is what a friend types to add you. It
+    // always shows whole: when the two don't fit, the name gives way. None for Anonymous, whose name isn't on the card.
+    const tag = d.anon || !d.name ? '' : d.tag || '';
+    const TAGF = `500 40px ${SANS}`, tgap = 6;
+    x.font = TAGF;
+    const tgw = tag ? x.measureText(tag).width + tgap : 0;
     x.font = `700 58px ${SANS}`;
     x.fillStyle = d.anon ? K.txt2 : K.hi;
-    x.fillText(fit(x, d.anon ? 'Anonymous' : d.name, nmax), nx, ay + 64);
+    const shown = fit(x, d.anon ? 'Anonymous' : d.name, nmax - tgw);
+    x.fillText(shown, nx, ay + 64);
+    if (tag) {
+      const tx = nx + x.measureText(shown).width + tgap;
+      x.font = TAGF;
+      x.fillStyle = K.txt3;
+      x.fillText(tag, tx, ay + 64);
+    }
     x.font = `600 24px ${MONO}`;
     x.fillStyle = `rgb(${K.rcText(d.rc)})`;
     track(x, `LEVEL ${d.level} · ${d.rankName.toUpperCase()}`, nx, ay + 114, 0.14, 24);
@@ -580,6 +593,8 @@ const Card = (() => {
       : `${a.getUTCDate()} ${MON[a.getUTCMonth()]} – ${b.getUTCDate()} ${MON[b.getUTCMonth()]}`;
   };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // A tag as the rest of the app writes it (cloud.js): 42 is #0042.
+  const tagText = (t) => (t ? `#${String(t).padStart(4, '0')}` : '');
   const bridge = () => window.webkit?.messageHandlers?.cloud || null;
 
   // Monday to Sunday from the API's rolling seven days (`days`, ending on `daysEnd`): this week, days to come are null.
@@ -648,13 +663,15 @@ const Card = (() => {
     const finals = (wkOK ? W.weeks || [] : []).filter((w) => w.final && w.place && w.week < start);
     const best = !!me && finals.length >= 2 && me.pos < Math.min(...finals.map((w) => w.place));
     const shownHours = xp.show !== false;
+    // Your name and tag from your account; before it has loaded, from your own row of the board, which carries both.
+    const who = S.hackerName ? { name: S.hackerName, tag: S.tag } : me || {};
     const d = {
       key: start, live, final: live ? undefined : b && b.final !== false, anon, level, rankName: rk.name, rc: rk.color, best,
       week: me
         ? { label: live ? 'THIS WEEK' : last ? 'LAST WEEK' : `WEEK OF ${dayAt(start, 0).getUTCDate()} ${MON[dayAt(start, 0).getUTCMonth()]}`, range: live || last ? rangeText(start) : '', start, last }
         : { label: 'ALL TIME', range: '', start, last: false },
       rank: me ? { pos: me.pos, total: b.total || me.pos } : null,
-      name: S.hackerName || '', fire: live && me ? me.fire || 0 : 0,
+      name: who.name || '', tag: tagText(who.tag), fire: live && me ? me.fire || 0 : 0,
       days: me ? days : null, today,
       hours: shownHours ? (days ? days.reduce((a, v) => a + (v || 0), 0) : 0) : null, totalHours: xp.total || 0,
       offline: !me && !(b && !b.error),

@@ -38,10 +38,14 @@ if (full) contextBridge.exposeInMainWorld('__notesSharing', true);
 // The terminal look is set by a function run in the page's own world: exposeInMainWorld would hand the page a frozen
 // object, and fonts.js assigns window.__terminalLook.font when the family changes.
 if (boot.look) contextBridge.executeInMainWorld({ func: (look) => { window.__terminalLook = { ...look }; }, args: [boot.look] });
+// A dashboard page loaded again by Ctrl+R opens the view it was on (git.js reads this); never after a crash or a forced restart.
+if (boot.restore) contextBridge.executeInMainWorld({ func: () => { window.__restoreView = true; } });
 // A terminal window's text size (main.js's termFontSize), before it draws its first line.
 if (boot.termFont) contextBridge.exposeInMainWorld('__termFont', boot.termFont);
 // Its font family when one is picked in Settings (termfont.js); empty, the page's own stack.
 if (boot.termFamily) contextBridge.exposeInMainWorld('__termFamily', boot.termFamily);
+// The Windows build its ConPTY comes with (main.js's WIN_BUILD), for xterm.js's windowsPty.
+if (boot.winBuild) contextBridge.exposeInMainWorld('__winBuild', boot.winBuild);
 // Her page learns where her downloaded pak is only when it is there (mascotasset.js serves it to her window alone).
 if (boot.mascot && boot.pak) contextBridge.exposeInMainWorld('__viktoriaPak', 'viktoria://pak');
 if (boot.role) contextBridge.exposeInMainWorld('__MESSAGES_ROLE__', boot.role);

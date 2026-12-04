@@ -11,6 +11,8 @@ final class Social {
     var onEvent: ((String) -> Void)?
 
     private var task: URLSessionWebSocketTask?
+    /// The line's last `hello`, for a page that loaded again (⌘R): its modules load their data on it, and the line stays open.
+    private(set) var lastHello: String?
     private var opening = false
     private var delay: TimeInterval = 2
     private var retry: DispatchWorkItem?
@@ -30,7 +32,10 @@ final class Social {
     private func deliver(_ json: String) {
         onEvent?(json)
         // The line (re)connected: the messages sealed end to end before, opened if this Mac still has their keys.
-        if ((try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any])?["type"] as? String == "hello" { Unseal.run() }
+        if ((try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any])?["type"] as? String == "hello" {
+            lastHello = json
+            Unseal.run()
+        }
     }
 
     /// The network came back or the Mac woke up: a line opened before may be dead without anyone noticing (no
@@ -40,6 +45,7 @@ final class Social {
         delay = 2
         if let t = task {
             task = nil
+            lastHello = nil
             pinger?.invalidate()
             pinger = nil
             t.cancel(with: .goingAway, reason: nil)
@@ -154,6 +160,7 @@ final class Social {
         guard task === t else { return }
         t.cancel(with: .goingAway, reason: nil)
         task = nil
+        lastHello = nil
         pinger?.invalidate()
         pinger = nil
         later()
@@ -177,5 +184,6 @@ final class Social {
         pinger = nil
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
+        lastHello = nil
     }
 }

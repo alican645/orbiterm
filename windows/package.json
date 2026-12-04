@@ -1,7 +1,7 @@
 {
   "name": "atalay-terminal",
   "productName": "Orbiterm",
-  "version": "0.27.0",
+  "version": "0.28.1",
   "description": "A HUD for running many Claude Code sessions: every session on a live orbit map, each chat in its own window",
   "author": "atalay karahan",
   "license": "SEE LICENSE IN ../LICENSE",
@@ -80,7 +80,7 @@
     },
     "publish": {
       "provider": "generic",
-      "url": "https://github.com/atalaykarahan/orbiterm-releases/releases/download/windows"
+      "url": "https://github.com/orbiterm/orbiterm-releases/releases/download/windows"
     },
     "electronFuses": {
       "runAsNode": false,

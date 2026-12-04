@@ -101,11 +101,18 @@ final class FeedPanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
 
     /// The page's process died: load it again; what was on it is gone with it.
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { restart() }
+
+    /// ⌘R: loads the page again, if the panel was ever made (nothing to reload before).
+    static func reloadIfCreated() {
+        if created { shared.restart() }
+    }
+
+    private func restart() {
         ready = false
         waiting = []
         panel.orderOut(nil)
-        webView.reload()
+        webView.reloadFromOrigin()
     }
 
     /// The panel stays on its own page.

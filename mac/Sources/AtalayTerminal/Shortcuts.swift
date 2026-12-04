@@ -52,7 +52,7 @@ enum Shortcuts {
         Action(id: "dividerLeft", group: "Tabs and panes", title: "Move the divider left", combo: "ctrl+cmd+left"),
         Action(id: "dividerRight", group: "Tabs and panes", title: "Move the divider right", combo: "ctrl+cmd+right"),
         Action(id: "maximizePane", group: "Tabs and panes", title: "Maximize the pane", combo: "shift+cmd+return"),
-        Action(id: "reloadDashboard", group: "View", title: "Reload the dashboard", combo: "cmd+r"),
+        Action(id: "reloadDashboard", group: "View", title: "Reload", combo: "cmd+r"),
         Action(id: "chatsList", group: "View", title: "Chats list", combo: "cmd+b"),
         Action(id: "biggerText", group: "View", title: "Bigger text", combo: "cmd+="),
         Action(id: "smallerText", group: "View", title: "Smaller text", combo: "cmd+-"),

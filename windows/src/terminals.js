@@ -22,6 +22,10 @@ if (!process.env.ORBITERM_NO_PTY) {
 }
 
 const WIN = process.platform === 'win32';
+// The smallest size a terminal is given (pages/terminal.js fits no smaller): a minimized or hidden window's page can
+// measure next to nothing, and xterm.js fits that to 2 columns by 1 row. Codex and agy draw themselves again for every
+// size they're given, and ConPTY's screen came back out of step with the window's.
+const MIN_COLS = 20, MIN_ROWS = 5;
 
 /** The shell a terminal opens: PowerShell 7 when it's there, else Windows PowerShell; the login shell elsewhere. */
 function shellFor() {
@@ -186,7 +190,12 @@ function createTerminals({ onData, onExit, host, extraPath }) {
     all.delete(id);
     onData(id, '\r\n');
     const { done, ...rest } = r;
-    api.spawn({ id, ...rest }).then(() => typeof done === 'function' && done(), (e) => {
+    api.spawn({ id, ...rest }).then(() => {
+      // The window's size now, should it have changed while the new process was being started.
+      const n = all.get(id);
+      if (n && (n.cols !== rest.cols || n.rows !== rest.rows)) api.resize(id, n.cols, n.rows);
+      if (typeof done === 'function') done();
+    }, (e) => {
       if (typeof done === 'function') done();
       onData(id, `\r\n\x1b[31m${e.message}\x1b[0m\r\n`);
       onExit(id, 1);
@@ -251,14 +260,18 @@ function createTerminals({ onData, onExit, host, extraPath }) {
     attach(id, cols, rows) {
       const t = all.get(id);
       if (!t || t.pty || t.pid == null || !link) return;
+      // The size it takes is the window's latest (t.cols, t.rows): the page fits itself a moment after it loads
+      // (pages/terminal.js waits for its layout to settle), and that resize can come before the host answers.
+      t.cols = cols;
+      t.rows = rows;
       link.request({ t: 'attach', id }).then((r) => {
         if (r.t === 'error') {
           if (all.delete(id)) onExit(id, 1);
           return;
         }
-        if (!(cols > 0 && rows > 1) || !link) return;
-        link.send({ t: 'resize', id, cols, rows: rows - 1 });
-        setTimeout(() => link && link.send({ t: 'resize', id, cols, rows }), 60);
+        if (!(t.cols > 0 && t.rows > 1) || !link) return;
+        link.send({ t: 'resize', id, cols: t.cols, rows: t.rows - 1 });
+        setTimeout(() => link && link.send({ t: 'resize', id, cols: t.cols, rows: t.rows }), 60);
       });
     },
     write(id, data) {
@@ -270,9 +283,16 @@ function createTerminals({ onData, onExit, host, extraPath }) {
     },
     resize(id, cols, rows) {
       const t = all.get(id);
-      if (!t || !(cols > 0 && rows > 0)) return;
+      if (!t || !(cols >= MIN_COLS && rows >= MIN_ROWS)) return;
       t.cols = cols;
       t.rows = rows;
+      // A restart under way (another account): the new process starts at this size, not the one taken when it was asked
+      // for. The switch's note bar comes up meanwhile and takes a row; Claude started a row too tall drew its prompt below
+      // the window's last line.
+      if (t.restart) {
+        t.restart.cols = cols;
+        t.restart.rows = rows;
+      }
       if (t.pty) t.pty.resize(cols, rows);
       else if (link) link.send({ t: 'resize', id, cols, rows });
     },

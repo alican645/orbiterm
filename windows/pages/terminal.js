@@ -41,6 +41,12 @@
     fontSize: window.__termFont || 14, lineHeight: 1.1, ...cursor(), scrollback: 10000, allowProposedApi: true,
     // Text never fades into its background (Claude's diffs paint lines green and red), as the Mac app's terminals do.
     minimumContrastRatio: 4.5, theme: palette(),
+    // The shell runs in ConPTY, and xterm.js is told so (and the Windows build, main.js's WIN_BUILD), as VS Code does. A
+    // window grown taller then gets empty rows at the bottom, as ConPTY's own screen does, where xterm.js would bring lines
+    // back down from the scrollback: the screen sat rows below ConPTY's, which repaints only the rows it thinks changed,
+    // and Codex's and agy's footer (drawn in place, under a long history) stayed behind two and three times. Before
+    // build 21376 ConPTY doesn't rewrap lines on a width change either, and xterm.js doesn't then.
+    ...(window.__winBuild ? { windowsPty: { backend: 'conpty', buildNumber: window.__winBuild } } : {}),
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -116,19 +122,34 @@
     },
   });
   const size = () => ({ cols: term.cols, rows: term.rows });
+  // Not while the page is hidden (a tab behind, a minimized window), nor to a size under 20 by 5 (terminals.js's least):
+  // the page can measure next to nothing then, xterm.js would fit it to 2 by 1, and Codex and agy draw themselves again for
+  // it. The terminal keeps its size until it's shown again (visibilitychange, below).
   const refit = () => {
+    if (document.hidden) return;
     try {
-      fit.fit();
+      const d = fit.proposeDimensions();
+      if (d && d.cols >= 20 && d.rows >= 5) fit.fit();
     } catch {}
   };
+  // A pane moved or resized takes its new size once the layout has settled (80 ms without another change), the terminal
+  // and its shell together: a tab bar coming or going, a split's header, the slim strip and Maximize Pane move a pane a few
+  // times in a row, and every size that reached ConPTY had Codex and agy draw themselves again. Holding back only the
+  // shell's size would be worse: the terminal would shrink and grow back on its own, ConPTY never hearing of it (the same
+  // size, so no repaint), and their footer would come out two rows below the one on screen, three times over.
+  let fitTimer = 0;
+  const refitSoon = () => {
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(refit, 80);
+  };
   refit();
-  new ResizeObserver(refit).observe(document.getElementById('term'));
-  addEventListener('resize', refit);
+  new ResizeObserver(refitSoon).observe(document.getElementById('term'));
+  addEventListener('resize', refitSoon);
   addEventListener('focus', () => {
-    refit();
+    refitSoon();
     term.focus();
   });
-  document.addEventListener('visibilitychange', () => !document.hidden && refit());
+  document.addEventListener('visibilitychange', () => !document.hidden && refitSoon());
   addEventListener('themechange', () => Object.assign(term.options, { theme: palette(), ...cursor() }));
   // The terminals' font family changed in Settings ("" is back to the usual stack).
   atl.on('term:family', (f) => {
@@ -669,7 +690,10 @@
   const DROPS = ['#spark', '#model', '#counts', '#cost', '#status .why', '#action', '#ctx'].map((s) => hudEl.querySelector(s));
   const fitHud = () => {
     for (const el of DROPS) el.classList.remove('dropped');
-    const cramped = () => hudEl.scrollWidth > hudEl.clientWidth || titleEl.clientWidth < Math.min(titleEl.scrollWidth, 72);
+    // In a split the slim strip keeps 70 px for the name, as the Mac's pane title bar does (its counts go first, then the
+    // context; the rest isn't on it).
+    const keep = document.body.classList.contains('pane-split') ? 70 : 72;
+    const cramped = () => hudEl.scrollWidth > hudEl.clientWidth || titleEl.clientWidth < Math.min(titleEl.scrollWidth, keep);
     acctEl.classList.remove('narrow');
     for (const el of DROPS) {
       if (!cramped()) break;
@@ -705,6 +729,26 @@
     pinEl.classList.toggle('on', on);
     pinEl.title = on ? 'Stop keeping this window above all other apps' : 'Keep this window above all other apps';
   };
+  // The pin is the window's, once (the Mac's HUD pin): in a split the window's bar over the panes has it, and the slim
+  // strips don't (terminal.css).
+  const showPin = () => {
+    pinEl.hidden = typeof info.pinned !== 'boolean';
+  };
+  // In a split the strip is the Mac's pane title bar: its dot only while the AI in it works or needs you, in that colour,
+  // and saying so when the pointer rests on the strip. Its copy shows whenever an AI runs here, and its star says what the
+  // Mac's does (each pane's own: they act for this pane, term:copyReply and term:favorite).
+  const paintSlim = () => {
+    const split = document.body.classList.contains('pane-split');
+    const st = !info.chat ? '' : info.status === 'terminal' && info.tool ? info.toolStatus || '' : info.status || '';
+    const dot = st === 'busy' || st === 'waiting' ? st : '';
+    hudEl.dataset.dot = dot;
+    hudEl.title = split && dot ? (dot === 'busy' ? 'Working' : 'Needs you') : '';
+    document.getElementById('copyreply').hidden = split ? !info.chat : info.canCopyReply !== true;
+    const star = document.getElementById('star');
+    star.title = split ? (info.fav ? 'Remove this chat from your favorites' : 'Add this chat to your favorites in the sidebar')
+      : info.fav ? "Starred. Click to take it out of the chats list's favourites." : "Star this chat in the chats list's favourites.";
+    star.setAttribute('aria-label', star.title);
+  };
   atl.on('term:info', (got) => {
     const i = (info = got || {});
     tool = i.tool || null;
@@ -736,6 +780,8 @@
     if (st) {
       ctxEl.querySelector('.bar span').style.width = `${st.ctxMax > 0 ? Math.min(1, st.ctx / st.ctxMax) * 100 : 0}%`;
       ctxEl.querySelector('.n').textContent = fmtTok(st.ctx) + (st.ctxMax > 0 ? ` / ${fmtTok(st.ctxMax)}` : '');
+      // The slim strip's (a split's) shows the size alone, as the Mac's pane title bar.
+      ctxEl.querySelector('.s').textContent = fmtTok(st.ctx);
       // Its subagents at work after the counts, as the Mac's "⤷2".
       const agents = Math.trunc(Number(i.agentsRunning) || 0);
       countsEl.innerHTML = `<b>${st.tools}</b><i> tools · </i><b>${st.web}</b><i> web · </i><b${st.errors > 0 ? ' class="err"' : ''}>${st.errors}</b><i> err</i>` +
@@ -765,8 +811,9 @@
     if (spark.length) drawSpark(spark);
     // Copy the last reply (once there's one to copy), and keep the window on top.
     document.getElementById('copyreply').hidden = i.canCopyReply !== true;
-    pinEl.hidden = typeof i.pinned !== 'boolean';
-    if (!pinEl.hidden) setPin(i.pinned);
+    if (typeof i.pinned === 'boolean') setPin(i.pinned);
+    showPin();
+    paintSlim();
     tick();
     drawAcct(i.acct, i.status);
     fitHud();
@@ -967,12 +1014,22 @@
   // with them is marked. A double click on its name renames it in place (Enter keeps it, empty goes back to the one it's
   // given, Esc drops it); a right click on the strip has Rename and the moves to a tab or a window of its own.
   // The tab in front has several panes, even while one is zoomed to the whole area (only then is `panes` 1): its strip drags.
+  // With several panes shown the strip is slim (terminal.css, the Mac's PaneTitleBar): its own copy, env, star and × (End
+  // here), the window's bar over the panes (pages/tabs.js) the rest for the pane with the keys. The account's disc shows
+  // when the window's panes use more than one account (`accounts`).
   let inSplit = false;
+  const endEl = document.getElementById('end');
   atl.on('term:pane', (p) => {
     inSplit = !!p && (p.panes > 1 || !!p.split);
     const several = !!p && p.panes > 1;
     document.body.classList.toggle('pane-split', several);
     document.body.classList.toggle('pane-off', several && !p.focused);
+    document.body.classList.toggle('pane-accts', several && !!p.accounts);
+    endEl.textContent = several ? '×' : 'end';
+    endEl.title = several ? 'End this chat and stop the AI (a terminal: close it)' : 'End this terminal';
+    endEl.setAttribute('aria-label', endEl.title);
+    paintSlim();
+    fitHud();
   });
   let renaming = false;
   const renameTitle = () => {

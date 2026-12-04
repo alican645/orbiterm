@@ -179,6 +179,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A file edited in the last second is saved first (Source Control's editor saves a second after a change).
         guard let controller else { return .terminateNow }
+        // From here the quit can't be cancelled: a ⌘R meanwhile must not load the pages again under the flush.
+        controller.quitting = true
         controller.flushFiles {
             let shells = controller.terminateAll(relaunching: relaunch)
             // The reply goes through the run loop, like flushFiles' `done`: a quit asked for from a main-queue job waits
@@ -392,7 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let view = submenu("View")
         add(view, "Dashboard", #selector(showDashboard), "", target: self)
-        keyed(view, "reloadDashboard", "Reload Dashboard", #selector(reloadDashboard), target: self)
+        keyed(view, "reloadDashboard", "Reload", #selector(reloadDashboard), target: self)
         keyed(view, "chatsList", "Chats List", #selector(toggleSidebar), target: self)
         // Viktoria's own switch (the same flag as Settings > Appearance); the checkmark and the title ("Get Viktoria…"
         // until she is downloaded) are set in validateMenuItem.
@@ -469,6 +471,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             claudeAccountItem?.isHidden = !ClaudeAccounts.multiple
             return controller.movableChat() != nil
         }
+        // Reload waits while a sheet (the profile picture chooser) is open on the dashboard.
+        if item.action == #selector(reloadDashboard) { return controller.radar.webView.window?.attachedSheet == nil }
         if item.action == #selector(claudeAccountMenu) { return ClaudeAccounts.multiple }
         // The pull request, merge and delete items: usable when the window in front is a worktree's and its status allows it.
         let shipIds: [Selector: String] = [#selector(createPR): "create", #selector(mergeWorktree): "merge", #selector(deleteWorktree): "delete"]
@@ -532,7 +536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func copyReply() { (NSApp.keyWindow?.delegate as? ChatWindowController)?.copyLastReply() }
     @objc private func showShortcuts() { controller.overlay.showShortcuts(at: NSEvent.mouseLocation) }
     @objc private func showDashboard() { controller.showDashboard() }
-    @objc private func reloadDashboard() { controller.radar.reload() }
+    @objc private func reloadDashboard() { controller.reloadPages() }
     @objc private func toggleSidebar() { controller.toggleSidebar() }
     @objc private func showWhatsNew() { controller.openWhatsNew("notes") }
     @objc private func showTips() { controller.openWhatsNew("tips") }

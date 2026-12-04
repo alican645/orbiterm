@@ -80,7 +80,7 @@ const ACTIONS = [
   { id: 'scrollPageDown', group: 'Terminal', title: 'Scroll down a page', combo: 'ctrl+shift+pagedown' },
   { id: 'scrollTop', group: 'Terminal', title: 'Scroll to the top', combo: 'ctrl+shift+home' },
   { id: 'scrollBottom', group: 'Terminal', title: 'Scroll to the bottom', combo: 'ctrl+shift+end' },
-  { id: 'reloadDashboard', group: 'View', title: 'Reload the dashboard', combo: 'ctrl+r' },
+  { id: 'reloadDashboard', group: 'View', title: 'Reload', combo: 'ctrl+r' },
   // The dashboard's only: in a terminal Ctrl+B stays the shell's.
   { id: 'chatsList', group: 'View', title: 'Chats list', combo: 'ctrl+b' },
   { id: 'biggerText', group: 'View', title: 'Bigger text', combo: 'ctrl+=' },

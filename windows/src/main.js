@@ -6,6 +6,16 @@ const {
   app, BaseWindow, BrowserWindow, WebContentsView, webContents, ipcMain, dialog, Menu, shell, screen, powerMonitor, nativeTheme, net,
   clipboard, ClipboardItem, nativeImage, safeStorage, protocol, session,
 } = require('electron');
+// A dialog open on a window is counted on it (`dialogsOpen`), so Ctrl+R doesn't load a page from under a question or a file picker.
+for (const name of ['showMessageBox', 'showOpenDialog', 'showSaveDialog']) {
+  const real = dialog[name].bind(dialog);
+  dialog[name] = (...args) => {
+    const w = args[0] && typeof args[0] === 'object' && typeof args[0].isDestroyed === 'function' ? args[0] : null;
+    if (!w) return real(...args);
+    w.dialogsOpen = (w.dialogsOpen || 0) + 1;
+    return real(...args).finally(() => { w.dialogsOpen--; });
+  };
+}
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -120,10 +130,12 @@ const { createTermFont } = require('./termfont');
 const { createMascot } = require('./mascot');
 const { createDesk } = require('./deskhelper');
 const { createMascotAsset } = require('./mascotasset');
+const { createOrbited } = require('./orbited');
 const { createShareCard } = require('./sharecard');
 const { createShortcuts } = require('./shortcuts');
 const panes = require('./panes');
 const tabdrag = require('./tabdrag');
+const { createLoopBreaker } = require('./windowloop');
 const { createEnvBridge } = require('./envbridge');
 const { createEnvNative } = require('./envnative');
 const { createGitShip } = require('./gitship');
@@ -161,7 +173,11 @@ if (process.platform === 'win32' && !app.commandLine.hasSwitch('user-data-dir'))
 // switches can come reordered, away from the folder or id after them): --new-terminal, --open-session (launchArgs).
 if (!app.requestSingleInstanceLock({ argv: process.argv.slice(1), cwd: process.cwd() })) return app.quit();
 // viktoria:// (her downloaded pak, served to her overlay's own session only: mascotasset.js). Before the app is ready.
-protocol.registerSchemesAsPrivileged([{ scheme: 'viktoria', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+// orbited:// (the season's pre-rendered video, served with Range to the dashboard's <video>: orbited.js).
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'viktoria', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: 'orbited', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+]);
 // Sounds (the turn-finished chime when sound is on, the notices' pings) play without a click on the page first, as on the Mac.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 nativeTheme.themeSource = 'dark';
@@ -335,12 +351,22 @@ const limits = createLimits({
   accountsRoot: ACCOUNTS_ROOT,
   accountDirs: () => (accounts ? accounts.all().filter((a) => a.dir).map((a) => a.dir) : []),
 });
+// Where Claude's limits are read: the app's own limits.json, but a staging profile (npm run staging's --user-data-dir)
+// leaves Claude Code's status line to the installed app (only the usual profile hooks it: a staging hook would chain into
+// the installed app's), so nothing ever writes its own. It reads the installed app's instead, in %APPDATA%\Atalay's
+// Terminal (and each account's limits-claude-<8 hex>.json next to it), as the Mac's staging build reads the one folder every
+// build there shares (Limits.swift). Read only: Codex's, Antigravity's and Cursor's limits stay in its own folder (the
+// engine's limitsDir), and an account it takes out leaves the installed app's file be (claudeaccounts.js).
+const limitsFile =
+  process.platform === 'win32' && profileSuffix() && (STAGING || (!RELEASE && process.env.ORBITERM_STAGING === '1'))
+    ? path.join(app.getPath('appData'), "Atalay's Terminal", 'limits.json')
+    : limits.file;
 // Several Claude accounts (the Mac's ClaudeAccounts): none by itself unless the user adds a second one; nothing here ever
 // switches an account, reads a token or asks a usage endpoint. `acctWin` is what a terminal window shows of it (acctwin.js).
 accounts = createClaudeAccounts({
   dataDir: app.getPath('userData'),
   claudeDir: process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'),
-  limitsFile: limits.file,
+  limitsFile,
   names: () => [mcp.serverName('full'), mcp.serverName('notes')],
   // Only the app's usual profile hooks Claude Code's settings, as at launch (app.whenReady).
   installStatusLine: () => {
@@ -385,7 +411,8 @@ const discord = createDiscord({ settings, xp: () => cloud.json().xp, onChange: (
 let memTrees = new Map();
 const engine = createEngine({
   claudeDir: path.join(os.homedir(), '.claude'),
-  limitsFile: limits.file,
+  limitsFile,
+  limitsDir: path.dirname(limits.file),
   accounts,
   ensureScript: ensureStatusLine,
   codexHooks,
@@ -735,6 +762,15 @@ const mascotAsset = createMascotAsset({
   enable: (on) => settings.set('mascotEnabled', on),
   onChange: (readinessChanged) => mascot.assetChanged(readinessChanged),
 });
+// Orbited as a video (orbited.js, the Mac's OrbitedVideo): the page's `cloud` { type: 'orbited', op } calls (the dashboard's page
+// only); its `orbited` events go back to that page as a window event, `{ season, state, … }`, as the Mac's do. Plain http to
+// this PC only in a staging package or a run from the sources, never in a release.
+const orbited = createOrbited({
+  app, net, staging: STAGING, localOk: STAGING || !RELEASE,
+  downloads: () => app.getPath('downloads'),
+  name: () => cloud.json().hackerName,
+  emit: (d) => run(dashView, `window.dispatchEvent(new CustomEvent('orbited', { detail: ${JSON.stringify(d)} }))`),
+});
 const mascot = createMascot({
   BrowserWindow, screen, WEB, webPrefs, checkPages, settings, asset: mascotAsset,
   defaultEnabled: STAGING || (!RELEASE && !PROBE),
@@ -872,7 +908,7 @@ const toNotices = (call) => runPanel(panels.notices, `window.__messages && __mes
 // A note out of the dashboard in a window of its own (notewindow.js), and the community feed's corner window (feedpanel.js).
 const noteWindows = createNoteWindows({
   BrowserWindow, screen, dialog, WEB, settings, webPrefs, bootFor, checkPages, ownerView: () => dashView, getDash: () => dash,
-  pin: pinToDash, uiScale: () => themes.uiScale(), streamerOn: () => streamer.on, quitting: () => quitting, bg: () => themes.color('--bg'),
+  pin: pinToDash, pinSoon, uiScale: () => themes.uiScale(), streamerOn: () => streamer.on, quitting: () => quitting, bg: () => themes.color('--bg'),
   opacity: () => WINDOW_OPACITY, editMenu,
   // A shared note's own parts and the friends' and shared notes' calls, for a note window's page (it has no `cloud`).
   notesSync, social: (method, p, body) => cloud.social(method, p, body), openSignIn,
@@ -958,7 +994,7 @@ function pushShipWindow(id, c) {
   const key = wc.id;
   if (!top) {
     if (was) send(c.page, 'term:ship', null);
-    shipWins.delete(key);
+    if (shipWins.delete(key) && c.frame && c.frame.views.size > 1) pushBar(c.frame);
     return;
   }
   const w = shipWins.get(key);
@@ -975,6 +1011,9 @@ function shipSend(w, view) {
   if (json === w.sent) return;
   w.sent = json;
   send(w.win, 'term:ship', view);
+  // The window's bar over a split shows it for the pane with the keys (hudOf).
+  const f = chats.get(w.id)?.frame;
+  if (f && f.views.size > 1) pushBar(f);
 }
 
 // A worktree's status changed: its windows (ended ones too), the chats list and the menu's items follow.
@@ -1299,6 +1338,18 @@ app.on('session-created', guardSession);
 // folder, saying which page, when, and how long until it answered again, so a freeze reported later can be placed.
 const HANG_LOG = path.join(app.getPath('userData'), 'hangs.log');
 const hungSince = new WeakMap();
+// A held Ctrl+R reloads once, not again at every key repeat, whichever window has the menu's key; a terminal's page keeps it
+// (a held Ctrl+R there is the shell's reverse search).
+app.on('web-contents-created', (_e, wc) => {
+  wc.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown' || !input.isAutoRepeat) return;
+    const keys = shortcuts.combo('reloadDashboard');
+    if (!keys || shortcuts.comboOf(input) !== keys) return;
+    if ([...chats.values()].some((c) => wc === pageOf(c.page))) return;
+    e.preventDefault();
+  });
+});
+
 function pageName(wc) {
   if (wc === pageOf(dashView)) return 'dashboard';
   if (wc === pageOf(panels.notices)) return 'notices';
@@ -1474,8 +1525,18 @@ function createDashboard() {
       if (/^https?:/.test(url)) shell.openExternal(url);
       return { action: 'deny' };
     });
-    // Reload Dashboard ended a stuck page's renderer and loaded it again already (reloadDashboard): not twice.
-    v.webContents.on('render-process-gone', () => setTimeout(() => !v.webContents.isDestroyed() && !(v === dashView && Date.now() - dashRestartedAt < 3000) && v.webContents.reload(), 500));
+    // The dashboard's page goes through dashGone (a back-off while it keeps crashing); the others start again after half a second.
+    v.webContents.on('render-process-gone', (_e, details) => {
+      if (v === dashView) return dashGone(v.webContents, details);
+      setTimeout(() => !v.webContents.isDestroyed() && v.webContents.reload(), 500);
+    });
+    // The page didn't load at all (its files unreadable for a moment): the same back-off, loading the file again.
+    v.webContents.on('did-fail-load', (_e, code, _desc, _url, isMainFrame) => {
+      // -3 is a load another one replaced; a frame of the page isn't the page.
+      if (v !== dashView || !isMainFrame || code === -3) return;
+      restoreView = false;
+      dashRetryLoad(false);
+    });
     // Ctrl+B, the Mac's ⌘B (or the keys set for it): the chats list folds its saved chats away or back (in the terminals
     // it stays the shell's). While Settings › Shortcuts records new keys, every key goes to it, not the page or the menu.
     v.webContents.on('before-input-event', (e, input) => {
@@ -1504,6 +1565,19 @@ function createDashboard() {
   dashView.webContents.loadFile(path.join(WEB, 'index.html'));
   // The text size Settings keeps, on every load (a reload starts at 100% otherwise).
   dashView.webContents.on('did-finish-load', () => {
+    // A failed load commits Chromium's error page and finishes too: that isn't the dashboard, so the retry stays and nothing is healthy.
+    if (!ownPage(dashView.webContents.getURL())) return;
+    // The view is restored by now (git.js ran with the page); the next load starts on the dashboard again.
+    restoreView = false;
+    clearTimeout(dashRetry);
+    dashRetry = null;
+    // Healthy once it has stayed up for 30 s; a crash before that cancels this and keeps the back-off.
+    clearTimeout(dashHealthy);
+    dashHealthy = setTimeout(() => {
+      dashBackoff = 1000;
+      dashCrashAt = 0;
+    }, 30000);
+    dashHealthy.unref?.();
     dashView.webContents.setZoomFactor(themes.uiScale());
     pushSide(true);
   });
@@ -1522,17 +1596,24 @@ function createDashboard() {
   setTimeout(show, 4000);
   const visibility = () => toDash(`visibility(${win.isVisible() && !win.isMinimized()}, ${!!BaseWindow.getFocusedWindow()})`);
   for (const ev of ['focus', 'blur', 'minimize', 'restore', 'show', 'hide']) win.on(ev, () => setImmediate(visibility));
-  for (const ev of ['focus', 'restore', 'show']) win.on(ev, pinAllToDash);
-  for (const ev of ['focus', 'restore', 'show']) win.on(ev, () => noteWindows.pinAll());
+  // Its terminal, chat and note windows ride on it again once it has settled (whenSettled), never inside these events.
+  for (const ev of ['focus', 'restore', 'show']) {
+    win.on(ev, () => whenSettled(win, () => {
+      pinAllToDash();
+      noteWindows.pinAll();
+    }));
+  }
+  watchLoop(win);
   // Viktoria walks on the dashboard's surfaces: where it is, how big and whether it shows are hers to know.
   for (const ev of ['move', 'resize', 'minimize', 'restore', 'maximize', 'unmaximize', 'show', 'hide', 'enter-full-screen', 'leave-full-screen']) {
     win.on(ev, () => mascot.dashboardChanged());
   }
   // The dashboard brought to the front by Windows (a terminal in front of it hid, with Ctrl+W or the swapped Esc, or
   // Alt+Tab) is a window with neither page holding the keys: they went nowhere, the menu's (Ctrl+Shift+N, Ctrl+K…)
-  // too. Its page gets them then, as showDashboard gives them.
+  // too. Its page gets them then, as showDashboard gives them. Never while it's minimized or hidden, or held (pinToDash):
+  // focusing a page activates its window, which brings a minimized one back up (the terminal windows' focus).
   win.on('focus', () => setImmediate(() => {
-    if (win.isDestroyed() || !win.isFocused()) return;
+    if (win.isDestroyed() || !win.isFocused() || !win.isVisible() || win.isMinimized() || loops.held(win)) return;
     if (!dashView.webContents.isFocused()) dashView.webContents.focus();
   }));
   // The level-up waits for the app to be in front (the notices' "focus"): the app's focus events are BrowserWindows'.
@@ -2053,6 +2134,8 @@ function handleRadar(msg) {
     case 'attackSeen':
       return dashExposed();
     case 'ready':
+      reloading = false;
+      clearTimeout(reloadingTimer);
       // A reloaded page has no menu open, and starts its feed over: lines from the old one would never dissolve.
       stepAside(false);
       feedPanel.clearIfCreated();
@@ -2065,6 +2148,12 @@ function handleRadar(msg) {
       pushPower(true);
       pushDiscord();
       mcp.push();
+      // The socket stays open through a reload, so the `hello` it sent at connect is replayed: the modules that load their
+      // data on it (attack, community, notes, social) refresh.
+      {
+        const hello = cloud.lastHello();
+        if (hello) toDash(`social(${hello})`);
+      }
       mascot.pushToPages();
       // A reloaded page has Clean Up's view closed; it hears the settings (Settings › General › memory) and the line.
       cleanup.viewChanged(false);
@@ -2145,9 +2234,18 @@ function handleRadar(msg) {
     // community feed's lines (the corner window draws them).
     case 'noteWindow':
     case 'noteWindowClose':
-    case 'notesReady':
     case 'noteAiHidden':
       return noteWindows.radar(msg);
+    case 'notesReady': {
+      const r = noteWindows.radar(msg);
+      // Ctrl+R: the note windows load again once the dashboard's notes are ready (their pages give up waiting after about 10 s).
+      // Only for the page Ctrl+R started: a later crash reload doesn't reload the notes.
+      if (reloadNotes) {
+        reloadNotes = false;
+        if (Date.now() - reloadedAt < 15000) noteWindows.reloadAll();
+      }
+      return r;
+    }
     case 'feedLine':
     case 'feedOut':
     case 'feedClear':
@@ -2225,13 +2323,56 @@ function handleRadar(msg) {
 let modalOpen = false;
 // The terminal windows pinned on top of every app (their strip's pin, term:pin): never the dashboard's children then.
 const pinnedWins = new WeakSet();
+// A window minimized and restored, or hidden and shown, over and over (windowloop.js): while it's held nothing re-owns or
+// refocuses it, and it stays off the dashboard, so a loop nobody foresaw dies out instead of freezing the PC.
+const loops = createLoopBreaker();
 function pinToDash(win) {
   if (PROBE || !win || win.isDestroyed() || win.isMinimized()) return;
-  const parent = !modalOpen && !pinnedWins.has(win) && dash && !dash.isDestroyed() && dash.isVisible() && !dash.isMinimized() ? dash : null;
-  if (win.getParentWindow() !== parent) win.setParentWindow(parent);
+  const parent = !modalOpen && !pinnedWins.has(win) && dash && !dash.isDestroyed() && dash.isVisible() && !dash.isMinimized()
+    && !loops.held(win) && !loops.held(dash) ? dash : null;
+  if (win.getParentWindow() === parent) return;
+  win.setParentWindow(parent);
+  // Taken back by the dashboard: one of the changes a loop is made of.
+  if (parent) windowChanged(win);
+}
+// Owner changes wait for the window to settle. Windows animates a minimize or a restore, adds or drops a window's taskbar
+// button as its owner changes, and hides and shows owned windows with their owner: an owner changed inside a window's
+// focus, restore or show event answered Windows halfway through its own move, and could set off the next one. So the
+// change comes 150 ms after the last of a burst of those events, and only to a window then on screen, not minimized and
+// not held. One timer per window: the latest asked wins.
+const SETTLE_MS = 150;
+const settling = new WeakMap(); // window -> its timer
+function whenSettled(win, fn) {
+  if (!win || win.isDestroyed()) return;
+  clearTimeout(settling.get(win));
+  settling.set(win, setTimeout(() => {
+    settling.delete(win);
+    if (win.isDestroyed() || !win.isVisible() || win.isMinimized() || loops.held(win)) return;
+    fn();
+  }, SETTLE_MS));
+}
+/** `win` on the dashboard again once it has settled, if `ok()` still says so then (it may have gone on top meanwhile). */
+function pinSoon(win, ok) {
+  whenSettled(win, () => (!ok || ok()) && pinToDash(win));
+}
+// Each minimize, restore, show and hide of `win` counts towards a loop.
+function watchLoop(win) {
+  for (const ev of ['minimize', 'restore', 'show', 'hide']) win.on(ev, () => windowChanged(win));
+}
+// The change that starts a hold lets the window go of the dashboard (out of the event, not inside it) and leaves a line in
+// hangs.log, so a report of it can be told apart from a hang.
+function windowChanged(win) {
+  if (!loops.note(win)) return;
+  setTimeout(() => {
+    if (win.isDestroyed()) return;
+    if (win !== dash && win.isVisible() && win.getParentWindow()) win.setParentWindow(null);
+    const f = [...frames].find((x) => x.win === win);
+    const wc = (f && pageOf(f.views.get(f.focus))) || pageOf(win === dash ? dashView : win);
+    if (wc) hangLog(wc, 'window loop (minimized and restored, or hidden and shown, over and over): left alone for 5 s');
+  }, 0);
 }
 function pinAllToDash() {
-  if (modalOpen || !dash || dash.isDestroyed() || !dash.isVisible() || dash.isMinimized()) return;
+  if (modalOpen || !dash || dash.isDestroyed() || !dash.isVisible() || dash.isMinimized() || loops.held(dash)) return;
   for (const c of chats.values()) if (!c.steppedAside && c.win && !c.win.isDestroyed() && c.win.isVisible() && !c.win.isMinimized()) pinToDash(c.win);
   for (const w of panels.chats.values()) if (!w.steppedAside && !w.isDestroyed() && w.isVisible()) pinToDash(w);
 }
@@ -2472,15 +2613,20 @@ ipcMain.on('term:acctMenu', (e, at) => {
   const found = chatOf(e);
   if (!found) return;
   const [id, c] = found;
-  const template = acctMenuFor(id);
-  if (!template || !c.win || c.win.isDestroyed()) return;
+  if (!c.win || c.win.isDestroyed()) return;
   const z = e.sender.getZoomFactor() || 1;
   // Menu.popup's place is in the window's own coordinates: the page's view place in it, and the chip's place in the page.
   const b = (c.page.getBounds && c.page.getBounds()) || { x: 0, y: 0 };
   const pos = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? { x: b.x + Math.round(at.x * z), y: b.y + Math.round(at.y * z) } : {};
-  send(c.page, 'term:acctMenu', true);
-  Menu.buildFromTemplate(template).popup({ window: c.win, ...pos, callback: () => send(c.page, 'term:acctMenu', false) });
+  acctMenuAt(id, c, c.win, pos, (open) => send(c.page, 'term:acctMenu', open));
 });
+/** Pane `id`'s account menu at `pos` (window `win`'s coordinates); `shown(open)` says when it opens and closes. */
+function acctMenuAt(id, c, win, pos, shown) {
+  const template = acctMenuFor(id);
+  if (!template || !win || win.isDestroyed()) return;
+  shown(true);
+  Menu.buildFromTemplate(template).popup({ window: win, ...pos, callback: () => shown(false) });
+}
 // A note's button (the limit note's "Continue with …", the 5% note's "After this reply", "Not now", "Dismiss"): the user's click.
 ipcMain.on('term:acctNote', (e, q) => {
   const found = chatOf(e);
@@ -2533,12 +2679,15 @@ let chatCascade = 0;
 // `transparent` needs a frameless one, which can't be resized), so the whole window is 90% opaque, its text and title bar
 // too, where the Mac keeps the text solid.
 const WINDOW_OPACITY = 0.9;
+// The Windows build (10.0.26100 is 26100): the terminals' ConPTY is the system's (host.cs, node-pty), and xterm.js needs to
+// know which it is (pages/terminal.js's windowsPty), as VS Code tells it.
+const WIN_BUILD = process.platform === 'win32' ? Number(os.release().split('.')[2]) || 0 : 0;
 function openChatWindow({ id = crypto.randomUUID(), cwd, claudeArgs, claude = !!claudeArgs, sessionId, title, show = true, into = null, account = null }) {
   // The terminal's own page, in a view: it moves between tabs, panes and windows with its session running on.
   const view = new WebContentsView({ webPreferences: webPrefs() });
   view.setBackgroundColor(themes.color('--code-bg'));
   const wc = view.webContents;
-  bootFor(wc, { termFont: termFontSize(), termFamily: termFont.chosen(), keys: shortcuts.forTerminal() });
+  bootFor(wc, { termFont: termFontSize(), termFamily: termFont.chosen(), keys: shortcuts.forTerminal(), winBuild: WIN_BUILD });
   // `account`: the id of the Claude account it runs under (null: the default one), for a terminal's env and for the chip.
   const c = { page: view, frame: null, sessionId, cwd, claude, claudeArgs, title: title || path.basename(cwd || os.homedir()), startedAt: Date.now(), account };
   // Its window's: the tabs and panes of a window show, hide and stay on top together.
@@ -2603,7 +2752,9 @@ function openChatWindow({ id = crypto.randomUUID(), cwd, claudeArgs, claude = !!
 // that page isn't even loaded. A terminal's id never changes, so the dashboard, its notes and the session host find it
 // wherever it moves.
 const frames = new Set();
-const TAB_BAR = 30, PANE_GAP = 4;
+// The tab bar; the gap between split panes (the Mac's divider, 5 pt); over a split, the window's bar (the Mac's header: its
+// title row of 32 and HUD row of 30) and the room under it before the panes (the Mac's 6 pt).
+const TAB_BAR = 30, PANE_GAP = 5, HUD_BAR = 62, HUD_GAP = 6;
 const frameHolding = (id) => chats.get(id)?.frame || [...frames].find((f) => f.views.has(id)) || null;
 const focusedFrame = () => [...frames].find((f) => !f.win.isDestroyed() && f.win.isFocused()) || null;
 
@@ -2636,9 +2787,17 @@ function newFrame(place) {
   });
   // Back in front: the pane that had the keys has them again (a click on another pane gives them to that one after), its
   // worktree's status (and its pull request, at most every 20 s) is read again, and the menu's worktree items follow it.
+  // The keys go back a moment later, and only to a window still on screen, not minimized and still in front then:
+  // focusing a page activates its window, and on Windows that restores a minimized one and raises it (Chromium's
+  // HWNDMessageHandler::Activate). A window given "focus" on its way down to the taskbar, or as the taskbar handed it over,
+  // could come straight back up and fight Windows' minimize (in 0.28.0 a Codex window blinked 2 to 4 times a second, from
+  // its taskbar button, until the PC froze).
   win.on('focus', () => {
-    const view = f.views.get(f.focus);
-    if (view && ![...f.views.values()].some((v) => !v.webContents.isDestroyed() && v.webContents.isFocused())) view.webContents.focus();
+    setImmediate(() => {
+      if (win.isDestroyed() || !win.isVisible() || win.isMinimized() || !win.isFocused() || loops.held(win)) return;
+      const view = f.views.get(f.focus);
+      if (view && !view.webContents.isDestroyed() && ![...f.views.values()].some((v) => !v.webContents.isDestroyed() && v.webContents.isFocused())) view.webContents.focus();
+    });
     const c = chats.get(f.focus);
     if (c) {
       touchTerminal(f.focus);
@@ -2661,7 +2820,9 @@ function newFrame(place) {
     });
   }
   win.on('minimize', () => win.getParentWindow() && win.setParentWindow(null));
-  win.on('restore', () => !f.steppedAside && pinToDash(win));
+  // Pinned again once the restore has settled (whenSettled), not inside it.
+  win.on('restore', () => pinSoon(win, () => !f.steppedAside));
+  watchLoop(win);
   // Closing a window (Ctrl+Shift+W, its ×) only hides it, as on the Mac: what runs in its tabs and panes goes on, Claude as a
   // session on the orbit and a terminal as the same car it was (no blast), and a click there brings the window back. End
   // Session ends one. Quitting closes them all: their sessions were seen to just before (the host's go on).
@@ -2796,32 +2957,67 @@ function frontOf(f, t = f.active) {
   return ids[0] || null;
 }
 
-/** Where the panes of the tab in front go: under the bar when there's one. */
+/** Whether the tab in front shows two panes or more (none of them zoomed to the whole area). */
+function splitShown(f) {
+  const shown = f.tabs[f.active];
+  return !!shown && panes.ids(shown).length > 1 && !(f.zoom && panes.has(shown, f.zoom));
+}
+
+/** Where the panes of the tab in front go: under the tab bar when there's one, and under the window's bar in a split. */
 function areaOf(f) {
   const { width, height } = f.win.contentView.getBounds();
-  const top = f.tabs.length > 1 ? TAB_BAR : 0;
+  const top = (f.tabs.length > 1 ? TAB_BAR : 0) + (splitShown(f) ? HUD_BAR + HUD_GAP : 0);
   return { x: 0, y: top, width, height: Math.max(0, height - top) };
+}
+
+/**
+ * The window's bar over a split (the Mac's header: ChatWindow.swift's TitleRow over its HUDRow), for the pane with the
+ * keys: what its strip would show (its term:info), and the window's own state. The bar's page
+ * (pages/tabs.js) shows and hides the pieces by the Mac's rules (the context, the counts, the star and End go with two tabs
+ * or more, where each chip has its own; with split panes, `split`, the Mac's hud.paneSplit, each pane's slim strip has its
+ * own figures, copy, env, star and ×, and they go from here too). Null: no split in front, no bar.
+ */
+function hudOf(f) {
+  const id = f.focus;
+  const c = chats.get(id);
+  if (!splitShown(f) || !c) return null;
+  const wc = pageOf(c.page);
+  const ship = wc && shipWins.get(wc.id);
+  return {
+    info: f.last.get(id) || {}, tabs: f.tabs.length, split: true, pinned: !!f.pinned,
+    env: { open: !!c.envOpen, dirty: !!c.envDirty },
+    ship: ship && ship.sent ? JSON.parse(ship.sent) : null,
+    keys: { copyReply: shortcuts.label(shortcuts.combo('copyReply')), envFiles: shortcuts.label(shortcuts.combo('envFiles')) },
+  };
 }
 
 /** The tab in front's panes where they go (the others' hidden), and the tab bar and each page told how things are. */
 function layoutFrame(f) {
   if (f.win.isDestroyed()) return;
+  // Not while it's minimized, its content area 0 by 0 then: every pane would be laid out (and its terminal sized) to
+  // nothing and back at each minimize. Its restore (and the resize after it) lays it out again.
+  const content = f.win.contentView.getBounds();
+  if (f.win.isMinimized() || content.width < 8 || content.height < 8) return;
   const shown = f.tabs[f.active];
   const area = areaOf(f);
   const zoomed = f.zoom && panes.has(shown, f.zoom);
   const { rects, dividers } = zoomed ? { rects: new Map([[f.zoom, area]]), dividers: [] } : panes.layout(shown, area, PANE_GAP);
+  // Each page: whether it's one of several (dimmed without the keys, as in iTerm2; its strip slim then, the Mac's pane
+  // title bar, the window's bar above the panes carrying the rest), whether it has them, and whether the window's panes use
+  // more than one Claude account (the slim strip shows the account's disc then, as the Mac's does). Told before the panes
+  // move: the strip's new height and the pane's new size then come together, rather than the terminal shrinking for the
+  // new bounds and growing again a moment later when its strip went slim.
+  const key = `${f.tabs.length}|${rects.size}|${f.focus}|${[...rects.keys()].join(',')}|${!!f.acctMarks}`;
+  if (key !== f.stateKey) {
+    f.stateKey = key;
+    for (const [id, view] of f.views) send(view, 'term:pane', { tabs: f.tabs.length, panes: rects.size, split: panes.ids(shown).length > 1, shown: rects.has(id), focused: id === f.focus, accounts: !!f.acctMarks });
+  }
   for (const [id, view] of f.views) {
     const r = rects.get(id);
     if (r) view.setBounds(r);
     view.setVisible(!!r);
   }
   f.dividers = dividers;
-  // Each page: whether it's one of several (dimmed without the keys, as in iTerm2) and whether it has them.
-  const key = `${f.tabs.length}|${rects.size}|${f.focus}|${[...rects.keys()].join(',')}`;
-  if (key !== f.stateKey) {
-    f.stateKey = key;
-    for (const [id, view] of f.views) send(view, 'term:pane', { tabs: f.tabs.length, panes: rects.size, split: panes.ids(shown).length > 1, shown: rects.has(id), focused: id === f.focus });
-  }
   pushBar(f);
 }
 
@@ -2834,7 +3030,8 @@ function focusPane(f, id) {
   f.focus = id;
   f.history = [...f.history.filter((x) => x !== id), id];
   layoutFrame(f);
-  if (f.win.isVisible()) f.views.get(id).webContents.focus();
+  // Not to a minimized window: focusing its page would bring it back up (newFrame's focus).
+  if (f.win.isVisible() && !f.win.isMinimized()) f.views.get(id).webContents.focus();
   const c = chats.get(id);
   if (c) sendInfo(id, c);
   // The menu's terminal items (Copy Claude's Last Reply…) and worktree items follow the pane with the keys.
@@ -2878,6 +3075,11 @@ function sendBar(f) {
   // Each chip shows the pane in front of its tab: its name, whether its AI works or needs you, its context.
   // The Claude account's initial on a chip, only when the window's panes use more than one (the Mac's TabChip).
   const marks = new Set([...f.views.keys()].map((pid) => ((f.last.get(pid) || {}).acct || {}).chip).filter(Boolean).map((chip) => chip.mark.id));
+  // The panes' slim strips show the disc by the same rule (layoutFrame tells them).
+  if ((marks.size > 1) !== !!f.acctMarks) {
+    f.acctMarks = marks.size > 1;
+    layoutFrame(f);
+  }
   const tabs = f.tabs.map((node, i) => {
     const id = frontOf(f, i);
     const info = f.last.get(id) || {};
@@ -2886,7 +3088,7 @@ function sendBar(f) {
     return { title: info.title || chats.get(id)?.title || 'terminal', status, stats: info.stats || null, panes: panes.ids(node).length, acct: mark ? { initial: mark.initial, hue: mark.hue, label: mark.label } : null };
   });
   send(f.win, 'term:tabs', {
-    tabs, active: f.active, bar, height: TAB_BAR,
+    tabs, active: f.active, bar, height: TAB_BAR, hud: hudOf(f), hudHeight: HUD_BAR, hudTop: bar ? TAB_BAR : 0,
     dividers: f.dividers.map(({ x, y, width, height, dir }) => ({ x, y, width, height, dir })),
   });
 }
@@ -2900,6 +3102,29 @@ ipcMain.on('term:tabs', (e, q) => {
   switch (q.type) {
     case 'ready':
       return sendBar(f);
+    // The window's bar over a split: its buttons act for the pane with the keys, as the Mac's header does. The keys go back
+    // to that pane first (a click on the bar gave them to the bar's page), then the button does what its pane's would.
+    case 'hud': {
+      const id = f.focus;
+      const c = chats.get(id);
+      if (!c) return;
+      focusPane(f, id);
+      const at = barPoint(f, q);
+      const menuShown = (menu) => (open) => send(f.win, 'term:hudMenu', { menu, open });
+      switch (q.act) {
+        case 'pin': return setPinned(f, !f.pinned);
+        // Nothing to star (a plain terminal): a beep, as the Mac's toggleFavorite.
+        case 'star': return void (toggleFavoriteOf(id, c) || shell.beep());
+        case 'end': return void endAsked(id);
+        case 'copy': return send(c.page, 'term:do', { action: 'copyReply' });
+        case 'env': return send(c.page, 'term:env');
+        case 'acct': return acctMenuAt(id, c, f.win, at, menuShown('acct'));
+        case 'shipChip': return shipChip(shipWinOfChat(c));
+        case 'shipMain': return shipMain(shipWinOfChat(c));
+        case 'shipMore': return shipMenu(shipWinOfChat(c), f.win, at, menuShown('ship'));
+      }
+      return;
+    }
     case 'select':
       if (i >= 0) focusPane(f, frontOf(f, i));
       return;
@@ -3383,6 +3608,7 @@ tabdrag.init({
     return f && frames.has(f) ? { f, id: found[0] } : null;
   },
   paneRects,
+  headH: (f) => (splitShown(f) ? HUD_BAR : 0),
   barGeom: (f) => (f.tabs.length > 1 && f.barLoaded && f.chipGeom) || null,
   tabTitle: (f, i) => paneTitle(frontOf(f, i)),
   paneTitle,
@@ -3839,6 +4065,8 @@ const chatOf = (e) => !mascot.has(e.sender) && [...chats.entries()].find(([, c])
 createEnvBridge({
   ipcMain, chatOf, clipboard, streamer, tildify, home: os.homedir(),
   rootOf: ([id, c]) => termCwd(id, c),
+  // The view opened or closed, or holds changes not saved: the window's bar over a split shows it on its env button.
+  onState: ([, c]) => c.frame && c.frame.views.size > 1 && pushBar(c.frame),
   native: process.platform === 'win32' ? createEnvNative({ ownDir: path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'atalay-terminal') }) : null,
 });
 
@@ -3882,8 +4110,9 @@ ipcMain.on('term:ready', (e, { cols, rows }) => {
   const found = chatOf(e);
   if (!found) return;
   const [id, c] = found;
-  // A page loaded again holds no env changes.
+  // A page loaded again holds no env changes, and no env view open.
   c.envDirty = false;
+  c.envOpen = false;
   // A new window starts its shell; one for a session that's already running (it outlived the app, or the page
   // reloaded) attaches to it.
   if (terminals.has(id)) terminals.attach(id, cols, rows);
@@ -3978,17 +4207,19 @@ ipcMain.on('term:end', (e) => {
 // (the Mac's toggleFavorite). Nothing to star in a plain terminal.
 ipcMain.on('term:favorite', (e) => {
   const found = chatOf(e);
-  if (!found) return;
-  const [id, c] = found;
+  if (found) toggleFavoriteOf(found[0], found[1]);
+});
+function toggleFavoriteOf(id, c) {
   const live = engine.live();
   const s = live.find((x) => !x.ai && (x.tab === id || (c.sessionId && x.sessionId === c.sessionId)));
   const ids = favoriteIds(s, live.find((x) => x.ai && x.tab === id));
   const pick = ids.find((x) => chatlist.isFavorite(x)) || ids.find((x) => chatlist.listed(x));
-  if (!pick) return;
+  if (!pick) return false;
   chatlist.toggleFavorite(pick);
   pushChats(true);
   pushChatInfos();
-});
+  return true;
+}
 ipcMain.on('term:copy', (e, text) => {
   if (chatOf(e) && typeof text === 'string' && text) clipboard.writeText(text);
 });
@@ -4168,23 +4399,36 @@ ipcMain.on('term:open', (e, uri) => {
 // The header's worktree chip and split button (pages/terminal.js; the Mac's WorktreeChipView and WorktreeShipButton):
 // the window's own worktree only, whatever the page sends. An ended window keeps its chip (shipWins).
 const shipWinOf = (e) => (mascot.has(e.sender) ? null : shipWins.get(e.sender.id) || null);
-ipcMain.on('term:shipMain', (e) => {
-  const w = shipWinOf(e);
+// The same for a terminal (the window's bar over a split acts for the pane with the keys).
+const shipWinOfChat = (c) => {
+  const wc = c && pageOf(c.page);
+  return (wc && shipWins.get(wc.id)) || null;
+};
+function shipMain(w) {
   const view = w && worktreeShip.headerView(w.top);
   if (view && view.face && view.face.enabled && !view.busy) worktreeShip.handle(view.face.kind, w.top, chats.has(w.id) ? w.id : null);
-});
-ipcMain.on('term:shipChip', (e) => {
-  const w = shipWinOf(e);
+}
+function shipChip(w) {
   const view = w && worktreeShip.headerView(w.top);
   if (view && view.clickable) worktreeShip.handle('changes', w.top);
-});
+}
+ipcMain.on('term:shipMain', (e) => shipMain(shipWinOf(e)));
+ipcMain.on('term:shipChip', (e) => shipChip(shipWinOf(e)));
 // ▾: every action for the worktree, as a system menu under the button (`at`: its bottom left, in the page's pixels).
 ipcMain.on('term:shipMore', (e, at) => {
   const w = shipWinOf(e);
   const page = w && pageOf(w.win);
+  if (!page) return;
+  // The page's pixels, from its own corner: its view's place in the window comes first.
+  const z = page.getZoomFactor() || 1;
+  const v = w.win.getBounds();
+  const pos = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? { x: v.x + Math.round(at.x * z), y: v.y + Math.round(at.y * z) } : {};
   // The window the terminal is a tab or pane of now.
-  const win = w && w.chat && w.chat.win;
-  if (!page || !win || win.isDestroyed()) return;
+  shipMenu(w, w.chat && w.chat.win, pos, (open) => send(w.win, 'term:shipMenu', open));
+});
+/** Worktree `w`'s menu at `pos` (window `win`'s coordinates); `shown(open)` says when it opens and closes. */
+function shipMenu(w, win, pos, shown) {
+  if (!w || !win || win.isDestroyed()) return;
   const top = w.top;
   const deleted = worktreeShip.isDeleted(top);
   const its = worktreeShip.items(worktreeShip.status(top), deleted || worktreeShip.isBusy(top));
@@ -4196,13 +4440,9 @@ ipcMain.on('term:shipMore', (e, at) => {
     template.push({ label: menuLabel(it), enabled: it.enabled, accelerator: it.id === 'create' ? shortcuts.accel('createPR') : undefined, registerAccelerator: false,
       click: () => worktreeShip.handle(it.id, top, chats.has(w.id) ? w.id : null) });
   }
-  // The page's pixels, from its own corner: its view's place in the window comes first.
-  const z = page.getZoomFactor() || 1;
-  const v = w.win.getBounds();
-  const pos = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? { x: v.x + Math.round(at.x * z), y: v.y + Math.round(at.y * z) } : {};
-  send(w.win, 'term:shipMenu', true);
-  Menu.buildFromTemplate(template).popup({ window: win, ...pos, callback: () => send(w.win, 'term:shipMenu', false) });
-});
+  shown(true);
+  Menu.buildFromTemplate(template).popup({ window: win, ...pos, callback: () => shown(false) });
+}
 
 // ---------- the overlay: the Ring and the new-terminal folder picker, over the whole screen ----------
 let over = null, overReady = false, overPending = null;
@@ -4666,6 +4906,7 @@ function chatPanel() {
     win = panelWindow('chat');
     panels.chats.set('chat', win);
     for (const ev of ['show', 'hide', 'minimize', 'restore']) win.on(ev, () => setImmediate(tellShowing));
+    watchLoop(win);
     win.on('closed', () => {
       // Its timer stops too (stopShake doesn't touch a destroyed window).
       stopShake(win);
@@ -5102,11 +5343,12 @@ const updates = (() => {
   // Where to look is in resources\app-update.yml, written by the release. When it's missing (0.22.0 and 0.22.1 went out
   // without it and never looked for an update) or the API names another feed (apiRelease), a copy of our own in the
   // profile is used instead, so the check never hangs on that one file.
-  const OWN_FEED = 'https://github.com/atalaykarahan/orbiterm-releases/releases/download/windows';
+  const OWN_FEED = 'https://github.com/orbiterm/orbiterm-releases/releases/download/windows';
   // The only feeds taken from the API: one release (a plain tag, no "/" or "%", so no "../" can lead elsewhere on GitHub)
   // of the app's own releases repo. The installer isn't code-signed: where it comes from is what keeps it the app's own.
-  // The repo was atalay-terminal-releases until 0.22.3; GitHub still forwards that name, and the server may give it.
-  const FEED_RE = /^https:\/\/github\.com\/atalaykarahan\/(?:orbiterm|atalay-terminal)-releases\/releases\/download\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/;
+  // The repo is orbiterm/orbiterm-releases since December 2026; before that it was atalaykarahan/orbiterm-releases, and
+  // atalaykarahan/atalay-terminal-releases until 0.22.3. All three are the app's own, and the server may give any of them.
+  const FEED_RE = /^https:\/\/github\.com\/(?:orbiterm\/orbiterm|atalaykarahan\/(?:orbiterm|atalay-terminal))-releases\/releases\/download\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/;
   let feed = null;
   function useFeed(url) {
     const file = path.join(app.getPath('userData'), 'app-update.yml');
@@ -5275,7 +5517,11 @@ function notesOf(n) {
 // ---------- the pages' calls ----------
 ipcMain.on('atl:boot', (e) => {
   // Viktoria's window asks for nothing: no theme, no fonts.
-  e.returnValue = mascot.has(e.sender) ? { mascot: true, pak: mascotAsset.isReady() } : boots.get(e.sender.id) || { css: themes.css() };
+  const boot = mascot.has(e.sender) ? { mascot: true, pak: mascotAsset.isReady() } : boots.get(e.sender.id) || { css: themes.css() };
+  // The dashboard's page loaded again by Ctrl+R opens the view it was on (preload.js).
+  // The theme and the terminal font are the current ones, not those of the window's creation (a reloaded page asks again).
+  const now = boot.mascot ? boot : { ...boot, css: themes.css(), ...(boot.look ? { look: { ...boot.look, font: termFont.current() } } : {}) };
+  e.returnValue = boot.dashboard && restoreView ? { ...now, restore: true } : now;
 });
 
 ipcMain.handle('atl:post', async (e, name, body) => {
@@ -5389,6 +5635,10 @@ ipcMain.handle('atl:post', async (e, name, body) => {
         if (body.type === 'openChat') return openFriendChat(body.id);
         if (body.type === 'state') return cloudState();
         if (body.type === 'openSignIn') return openSignIn(body.url);
+        if (body.type === 'orbited') {
+          if (e.sender !== pageOf(dashView)) throw new Error('not this page');
+          return await orbited.handle(body);
+        }
         if (shareCard.handles(body.type)) {
           if (e.sender !== pageOf(dashView)) throw new Error('not this page');
           return await shareCard.handle(body);
@@ -5490,9 +5740,59 @@ function bringAllToFront() {
   if (back && !back.isDestroyed()) back.focus();
 }
 
-// Reload Dashboard (the Mac's RadarView.reload): only the page starts again; the chats run in their own windows and the
-// session host. A page that doesn't answer within 2 s is stuck, so its renderer is ended and a fresh one loads it.
-let dashRestartedAt = 0;
+// What the pages hold unsaved goes to disk first (at a quit, and at Ctrl+R): a file edited in the last second (Source
+// Control's editor saves a second after a change) and a note just typed, which the notes still out send to the dashboard's
+// page first. Done once the page says so, 2 s at most (a page that doesn't answer).
+function flushPages(wc) {
+  const saved = noteWindows.flushAll()
+    .then(() => wc.executeJavaScript('Promise.all([window.FileEditor ? FileEditor.flush() : true, window.Notes && Notes.flush ? Notes.flush() : true])'))
+    .catch(() => {});
+  return Promise.race([saved, new Promise((r) => setTimeout(r, 2000))]);
+}
+
+// True from Ctrl+R until the new dashboard page says `ready` (or 10 s have passed): a second press meanwhile does nothing,
+// so a double press can't reload again, or end a page that is only busy starting.
+let reloading = false, reloadingTimer = null;
+// Set by reloadPages; the note windows reload when the new page's notes are ready, if that comes within 15 s.
+let reloadNotes = false, reloadedAt = 0;
+// Whether the next load of the dashboard's page opens the view it was on (preload.js hands it to git.js).
+let restoreView = false;
+
+// Ctrl+R (the Mac's reloadPages): every page of the app loads again from its files, like Discord's. What the pages hold
+// unsaved goes to disk first (as at a quit). The terminals live in the session host and don't notice. The notices and the
+// friend chat panels stay (their drafts and tabs live only in the page), and the dashboard isn't brought to the front.
+function reloadPages() {
+  const wc = pageOf(dashView);
+  if (!wc || reloading || quitting || savingFiles) return;
+  // A dialog open on the dashboard (a file picker, a question) isn't taken away from under the user.
+  if (dash && dash.dialogsOpen) return;
+  reloading = true;
+  // Safety: a page that never reports ready doesn't block the next Ctrl+R for good.
+  clearTimeout(reloadingTimer);
+  reloadingTimer = setTimeout(() => { reloading = false; }, 10000);
+  flushPages(wc).then(() => {
+    if (quitting || savingFiles || (dash && dash.dialogsOpen)) {
+      reloading = false;
+      return;
+    }
+    checkPages();
+    reloadDashboard();
+    feedPanel.reloadIfCreated();
+    mascot.reloadPage();
+    // The overlay only while it is hidden (an open pie or picker would vanish under the user).
+    if (over && !over.isDestroyed() && !over.isVisible()) {
+      overReady = false;
+      over.webContents.reloadIgnoringCache();
+    }
+    // The note windows wait for the dashboard's notes to be ready again (`notesReady`).
+    reloadNotes = true;
+    reloadedAt = Date.now();
+  });
+}
+
+// The dashboard's page loads again (the Mac's RadarView.reload): only the page starts again; the chats run in their own
+// windows and the session host. A page that doesn't answer within 2 s is stuck, so its renderer is ended and a fresh one loads it.
+let killedOnPurpose = false;
 function reloadDashboard() {
   const wc = pageOf(dashView);
   if (!wc) return;
@@ -5500,16 +5800,62 @@ function reloadDashboard() {
   wc.executeJavaScript('1').then(() => {
     if (settled || wc.isDestroyed()) return;
     settled = true;
-    wc.reload();
+    // The page answered, so it comes back on the view it was on (git.js).
+    restoreView = true;
+    wc.reloadIgnoringCache();
   }, () => {});
   setTimeout(() => {
     if (settled || wc.isDestroyed()) return;
     settled = true;
-    hangLog(wc, 'not answering Reload Dashboard: its renderer ended');
-    dashRestartedAt = Date.now();
+    hangLog(wc, 'not answering Reload: its renderer ended');
+    // A page that hung may hang on its view: it comes back on the dashboard.
+    restoreView = false;
+    killedOnPurpose = true;
     wc.forcefullyCrashRenderer();
-    wc.reload();
+    wc.reloadIgnoringCache();
   }, 2000);
+}
+
+// The dashboard's page crashed. One we ended ourselves (reloadDashboard loaded it again already), or the first crash in a while,
+// loads at once; a second within 5 s waits (1 s, 2 s, ... 20 s) so a page that crashes on load can't spin. The app stays
+// up whatever happens: quitting would end every terminal.
+let dashCrashAt = 0, dashBackoff = 1000, dashRetry = null, dashHealthy = null;
+function dashGone(wc, details) {
+  if (details && details.reason === 'clean-exit') return;
+  clearTimeout(dashHealthy);
+  dashHealthy = null;
+  restoreView = false;
+  // The renderer reloadDashboard ended on purpose: it loads the page again itself, and this is no crash.
+  if (killedOnPurpose) {
+    killedOnPurpose = false;
+    return;
+  }
+  const now = Date.now();
+  // Quick: within 5 s of the last crash, or of the reload that followed it (that one waited up to `dashBackoff`).
+  const quick = dashCrashAt > 0 && now - dashCrashAt < 5000 + dashBackoff;
+  dashCrashAt = now;
+  if (!quick) {
+    if (!wc.isDestroyed()) wc.reloadIgnoringCache();
+    return;
+  }
+  dashRetryLoad(true);
+}
+
+// Loads the dashboard's page again after the back-off, which doubles for the next time (up to 20 s).
+function dashRetryLoad(fresh) {
+  clearTimeout(dashRetry);
+  const wait = dashBackoff;
+  dashBackoff = Math.min(dashBackoff * 2, 20000);
+  dashRetry = setTimeout(() => {
+    dashRetry = null;
+    const wc = pageOf(dashView);
+    if (!wc) return;
+    if (fresh) wc.reloadIgnoringCache();
+    else {
+      checkPages();
+      wc.loadFile(path.join(WEB, 'index.html')).catch(() => {});
+    }
+  }, wait);
 }
 
 function buildMenu() {
@@ -5620,7 +5966,7 @@ function buildMenu() {
             syncViktoriaMenu(); // a click flips a checkbox by itself
           },
         },
-        { label: 'Reload Dashboard', accelerator: shortcuts.accel('reloadDashboard'), click: () => reloadDashboard() },
+        { label: 'Reload', accelerator: shortcuts.accel('reloadDashboard'), click: () => reloadPages() },
         // The page that has the keys: the dashboard window's two are views, which the role doesn't reach. Development
         // only: a released app has no DevTools.
         ...(RELEASE ? [] : [{ label: 'Toggle Developer Tools', accelerator: 'CmdOrCtrl+Shift+I', click: (_i, _w, wc) => wc && wc.toggleDevTools() }]),
@@ -5800,6 +6146,8 @@ function launchArgs(args, cwd, atLaunch = false) {
 app.whenReady().then(() => {
   guardSession(session.defaultSession); // again, should it have been made before 'session-created' was listened to
   if (PROBE && app.dock) app.dock.hide();
+  orbited.attach(session.defaultSession);
+  orbited.init();
   mascotAsset.init(); // the pak from an earlier run is hashed (off the main thread) before she may come up
   // Help › About Orbiterm: the name and the version (a staging build's says so, as the dashboard does).
   app.setAboutPanelOptions({ applicationName: 'Orbiterm', applicationVersion: cloudVersion() });
@@ -5954,10 +6302,7 @@ app.on('before-quit', (e) => {
     e.preventDefault();
     savingFiles = true;
     // The notes still out first: what they typed last goes to the dashboard's page, which keeps it.
-    const saved = noteWindows.flushAll()
-      .then(() => wc.executeJavaScript('Promise.all([window.FileEditor ? FileEditor.flush() : true, window.Notes && Notes.flush ? Notes.flush() : true])'))
-      .catch(() => {});
-    Promise.race([saved, new Promise((r) => setTimeout(r, 2000))]).then(() => {
+    flushPages(wc).then(() => {
       savingFiles = false;
       leave();
       app.quit();

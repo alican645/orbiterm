@@ -314,9 +314,16 @@ final class OverlayController: NSObject, WKScriptMessageHandlerWithReply, WKNavi
     }
 
     /// The overlay page's process died: reload it; it reports "ready" again.
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { restart() }
+
+    /// ⌘R: loads the page again, only while the panel is hidden (an open pie or picker would vanish under the user).
+    func reloadIfHidden() {
+        if !panel.isVisible { restart() }
+    }
+
+    private func restart() {
         ready = false
-        webView.reload()
+        webView.reloadFromOrigin()
     }
 
     /// Whether `top` is a linked worktree the app knows (a sheet's request can't point git at any other folder).

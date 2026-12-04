@@ -29,10 +29,8 @@ function createFeedPanel({ BrowserWindow, WEB, webPrefs, bootFor, checkPages, ho
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     // The page's process died: load it again; what was on it is gone with it.
     w.webContents.on('render-process-gone', () => {
-      ready = false;
-      waiting = [];
       if (w.isDestroyed()) return;
-      w.hide();
+      restart(w);
       setTimeout(() => !w.isDestroyed() && w.webContents.reload(), 500);
     });
     w.on('closed', () => {
@@ -81,6 +79,20 @@ function createFeedPanel({ BrowserWindow, WEB, webPrefs, bootFor, checkPages, ho
     runScript('window.__feed && __feed.clear()');
   }
 
+  // The page is about to load again: what was on it is gone with it.
+  function restart(w) {
+    ready = false;
+    waiting = [];
+    w.hide();
+  }
+
+  // Ctrl+R: loads the page again, if the window was ever made (nothing to reload before).
+  function reloadIfCreated() {
+    if (!alive()) return;
+    restart(win);
+    win.webContents.reloadIgnoringCache();
+  }
+
   // Empties the window if it was ever made (a reloaded dashboard), without making it just to clear it.
   const clearIfCreated = () => clear();
 
@@ -120,7 +132,7 @@ function createFeedPanel({ BrowserWindow, WEB, webPrefs, bootFor, checkPages, ho
   // Whether this is the feed window's page (main.js lets it nothing but the "feed" handler).
   const has = (wc) => alive() && win.webContents === wc;
 
-  return { radar, handle, has, clearIfCreated };
+  return { radar, handle, has, clearIfCreated, reloadIfCreated };
 }
 
 module.exports = { createFeedPanel };

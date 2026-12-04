@@ -18,7 +18,7 @@ const FLUSH = 'return window.Notes && Notes.flush ? await Notes.flush() : true';
 const AI_KEY = 'notesAI';
 const AI_MODES = ['off', 'read', 'write'];
 
-function createNoteWindows({ BrowserWindow, screen, dialog, WEB, settings, webPrefs, bootFor, checkPages, ownerView, getDash, pin, uiScale, streamerOn, quitting, bg, opacity, editMenu, notesSync, social, openSignIn }) {
+function createNoteWindows({ BrowserWindow, screen, dialog, WEB, settings, webPrefs, bootFor, checkPages, ownerView, getDash, pin, pinSoon, uiScale, streamerOn, quitting, bg, opacity, editMenu, notesSync, social, openSignIn }) {
   const open = new Map(); // note id -> its window's record
   let restored = false;
   let watching = false;
@@ -146,7 +146,8 @@ function createNoteWindows({ BrowserWindow, screen, dialog, WEB, settings, webPr
       e.preventDefault();
       close(n, true);
     });
-    win.on('focus', () => !n.onTop && !n.steppedAside && attach(n));
+    // Above the dashboard again once its focus has settled (main.js's pinSoon), never inside the focus event itself.
+    win.on('focus', () => pinSoon(win, () => !n.onTop && !n.steppedAside && !n.closing));
     win.on('resized', () => remember(n));
     win.on('moved', () => remember(n));
     watchScreens();
@@ -357,6 +358,19 @@ function createNoteWindows({ BrowserWindow, screen, dialog, WEB, settings, webPr
     return Promise.all(list.map((n) => n.win.webContents.executeJavaScript(`(async () => {${FLUSH}})()`).catch(() => {})));
   }
 
+  // Ctrl+R: each note window that is loaded loads its page again, after what it typed last went to the dashboard. Not one that
+  // is closing, or has a question open.
+  function reloadAll() {
+    for (const n of [...open.values()]) {
+      if (!n.loaded || n.finished || n.closing || n.asking || n.win.dialogsOpen || n.win.isDestroyed()) continue;
+      n.win.webContents.executeJavaScript(`(async () => {${FLUSH}})()`).catch(() => {}).then(() => {
+        // The window may have been closed, or a question opened, while the flush ran.
+        if (n.finished || n.closing || n.asking || n.win.dialogsOpen || n.win.isDestroyed()) return;
+        n.win.webContents.reloadIgnoringCache();
+      });
+    }
+  }
+
   // Ctrl+W in a note: closed as its × does. False when no note is in front.
   function closeKey() {
     const n = [...open.values()].find((x) => !x.win.isDestroyed() && x.win.isFocused());
@@ -497,11 +511,12 @@ function createNoteWindows({ BrowserWindow, screen, dialog, WEB, settings, webPr
         return null;
       case 'confirm': {
         const ok = typeof body.ok === 'string' && body.ok ? body.ok : 'OK';
+        n.asking = (n.asking || 0) + 1;
         const r = await dialog.showMessageBox(win, {
           type: 'warning', buttons: [ok, 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
           message: typeof body.title === 'string' && body.title ? body.title : 'Are you sure?',
           detail: typeof body.text === 'string' ? body.text : '',
-        });
+        }).finally(() => n.asking--);
         return { yes: r.response === 0 };
       }
       case 'delete':
@@ -579,7 +594,8 @@ function createNoteWindows({ BrowserWindow, screen, dialog, WEB, settings, webPr
         n.pendingFocus = null;
         setImmediate(() => !n.finished && present(n, focus));
       }
-      return { json: answer.json, onTop: n.onTop, streamer: streamerOn() };
+      // The AI level too: it may have changed since this window was made (a reloaded window), so the page takes the current one.
+      return { json: answer.json, onTop: n.onTop, streamer: streamerOn(), aiMode: aiMode() };
     }
     if (answer && answer.gone === true) {
       setImmediate(() => close(n, false));
@@ -603,7 +619,7 @@ function createNoteWindows({ BrowserWindow, screen, dialog, WEB, settings, webPr
   }
 
   return {
-    radar, handle, has, pinAll, stepAside, setStreamer, flushAll, closeKey, setBackground, liveView, places, dashboardShown, agentCall, netBack, present: presentFor, closeById,
+    radar, handle, has, pinAll, stepAside, setStreamer, flushAll, closeKey, setBackground, reloadAll, liveView, places, dashboardShown, agentCall, netBack, present: presentFor, closeById,
     // For the notes' AI switch (notesai.js setMode).
     aiModeChanged,
   };

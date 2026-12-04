@@ -914,5 +914,6 @@ window.Account = (() => {
   setTimeout(load, 2500);
 
   // errText and GH: the welcome's sign-in says the same (cloud.js openFirst).
-  return { mount, mountDanger, deleteData: () => deleteData(), agreeTerms: () => agreeTerms(), load, menu, state: () => A, errText, GH };
+  // github: the sign-in with GitHub, for the Roadmap's Build board (a task is asked for with a GitHub account).
+  return { mount, mountDanger, deleteData: () => deleteData(), agreeTerms: () => agreeTerms(), load, menu, state: () => A, errText, GH, github };
 })();

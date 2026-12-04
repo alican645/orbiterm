@@ -549,3 +549,9 @@ window.Social = (() => {
       }),
   };
 })();
+// Events that came before this script ran (the replayed `hello` of a reloaded page, app.js) are handed over now.
+if (window.__socialQueue) {
+  const queued = window.__socialQueue;
+  window.__socialQueue = null;
+  queued.forEach((ev) => window.Social.event(ev));
+}
