@@ -30,9 +30,9 @@ const THEME = /^[a-z0-9-]{1,40}$/;
 // Only the friends, messages, notifications, feedback, Roadmap, account, sign-in, settings-sync, badges and releases endpoints,
 // as the Mac's CloudBridge allows them; the pages never reach anything else with the token.
 // v1/me/profile and v1/me/avatar: Settings → PROFILE's links and picture (profile.js). v1/orb/me: your ORB (social.js loadOrb).
-// v1/wrapped: the season's Wrapped, read only (the API's wrapped.ts; wrapped.js), as the Mac's CloudBridge.
+// v1/wrapped: the season's Wrapped, read only, and POST v1/wrapped/watched (the API's wrapped.ts; wrapped.js), as the Mac's CloudBridge.
 // v1/me/sanctions and v1/appeals: the restriction screen and its appeal (cloud.js).
-const SOCIAL_ROUTES = ['v1/me/status', 'v1/me/activity', 'v1/me/leaderboard', 'v1/me/profile', 'v1/me/avatar', 'v1/feedback', 'v1/orb/me', 'v1/wrapped', 'v1/me/sanctions'];
+const SOCIAL_ROUTES = ['v1/me/status', 'v1/me/activity', 'v1/me/leaderboard', 'v1/me/profile', 'v1/me/avatar', 'v1/feedback', 'v1/orb/me', 'v1/wrapped', 'v1/wrapped/watched', 'v1/me/sanctions'];
 const SOCIAL_TREES = [
   'v1/social', 'v1/friends', 'v1/messages', 'v1/leaderboard', 'v1/notifications',
   'v1/roadmap',

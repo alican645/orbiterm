@@ -79,11 +79,13 @@ window.PanelLayout = (() => {
       if (!box) continue;
       box.querySelectorAll(':scope > .pl-sash').forEach((s) => s.remove());
       // Only a panel out of its place moves: moving one loses where its list was scrolled to.
-      let cursor = box.firstElementChild;
+      // A child that isn't a panel (the Orbited card, wrapped.js) is stepped over: no panel moves because of it.
+      const panelFrom = (el) => { while (el && !el.classList.contains('panel')) el = el.nextElementSibling; return el; };
+      let cursor = panelFrom(box.firstElementChild);
       for (const id of L[a]) {
         const p = panel(id);
         if (!p) continue;
-        if (p === cursor) cursor = cursor.nextElementSibling;
+        if (p === cursor) cursor = panelFrom(cursor.nextElementSibling);
         else box.insertBefore(p, cursor);
       }
       let prev = null;
@@ -109,6 +111,7 @@ window.PanelLayout = (() => {
     }
     applyGrid();
     menuPaint();
+    window.Wrapped?.place?.();          // the card goes back under research.feed, whatever was moved or hidden
   }
 
   // The page's parts' sizes only (while a line between them is dragged).

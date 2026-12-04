@@ -899,9 +899,9 @@ final class CloudBridge: NSObject, WKScriptMessageHandlerWithReply {
         // out ("v1/account/signout#" reached sign-out).
         guard !path.contains("#"), !path.contains(";") else { return false }
         // v1/orb/me: your ORB and its last moves (the API's orb.ts; social.js loadOrb). v1/wrapped: the season's Wrapped,
-        // read only (the API's wrapped.ts; wrapped.js).
+        // read only, and POST v1/wrapped/watched (the story was started; the API's wrapped.ts; wrapped.js).
         // v1/me/sanctions and v1/appeals: the restriction screen and its appeal (cloud.js).
-        let routes = ["v1/me/status", "v1/me/activity", "v1/me/leaderboard", "v1/me/profile", "v1/me/avatar", "v1/feedback", "v1/orb/me", "v1/wrapped", "v1/me/sanctions"]
+        let routes = ["v1/me/status", "v1/me/activity", "v1/me/leaderboard", "v1/me/profile", "v1/me/avatar", "v1/feedback", "v1/orb/me", "v1/wrapped", "v1/wrapped/watched", "v1/me/sanctions"]
         let trees = ["v1/social", "v1/friends", "v1/messages", "v1/leaderboard", "v1/notifications", "v1/roadmap", "v1/account", "v1/auth",
                      // The Roadmap's Build board (the API's build.ts; roadmap.js loadBuild).
                      "v1/build",
@@ -925,6 +925,8 @@ final class CloudBridge: NSObject, WKScriptMessageHandlerWithReply {
         let body = message.body as? [String: Any] ?? [:]
         let name = body["name"] as? String ?? ""
         let cloud = Cloud.shared
+        // Orbited's video (download, save to Downloads) is the dashboard's alone, as on Windows; the message panels share this bridge.
+        let fromDashboard = message.webView != nil && message.webView === MainWindowController.shared?.radar.webView
         Task {
             switch body["type"] as? String {
             case "state":
@@ -997,6 +999,20 @@ final class CloudBridge: NSObject, WKScriptMessageHandlerWithReply {
             // image servers' CORS headers (a canvas drawn with a cross-origin image can't be exported).
             case "shareImage":
                 replyHandler(Self.shareImage(action: body["action"] as? String ?? "", base64: body["png"] as? String ?? "", name: body["name"] as? String ?? ""), nil)
+            // Orbited as a video (OrbitedVideo.swift, araştırma/orbited/VIDEO-CONTRACT.md): sync = download in the background
+            // and say where it stands; save / savePoster = the cached MP4 / the share image to ~/Downloads.
+            case "orbited":
+                guard fromDashboard else { return replyHandler(nil, "not this page") }
+                switch body["op"] as? String {
+                case "sync":
+                    replyHandler(await OrbitedVideo.shared.sync(season: body["season"] as? String ?? "", video: body["video"] as? [String: Any]), nil)
+                case "save":
+                    replyHandler(await OrbitedVideo.shared.save(), nil)
+                case "savePoster":
+                    replyHandler(await OrbitedVideo.shared.savePoster(), nil)
+                default:
+                    replyHandler(nil, "unknown op")
+                }
             case "revealFile":
                 replyHandler(Self.reveal(path: body["path"] as? String ?? ""), nil)
             case "fetchImage":

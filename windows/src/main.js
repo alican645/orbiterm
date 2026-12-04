@@ -130,6 +130,7 @@ const { createTermFont } = require('./termfont');
 const { createMascot } = require('./mascot');
 const { createDesk } = require('./deskhelper');
 const { createMascotAsset } = require('./mascotasset');
+const { createOrbited } = require('./orbited');
 const { createShareCard } = require('./sharecard');
 const { createShortcuts } = require('./shortcuts');
 const panes = require('./panes');
@@ -172,7 +173,11 @@ if (process.platform === 'win32' && !app.commandLine.hasSwitch('user-data-dir'))
 // switches can come reordered, away from the folder or id after them): --new-terminal, --open-session (launchArgs).
 if (!app.requestSingleInstanceLock({ argv: process.argv.slice(1), cwd: process.cwd() })) return app.quit();
 // viktoria:// (her downloaded pak, served to her overlay's own session only: mascotasset.js). Before the app is ready.
-protocol.registerSchemesAsPrivileged([{ scheme: 'viktoria', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+// orbited:// (the season's pre-rendered video, served with Range to the dashboard's <video>: orbited.js).
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'viktoria', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: 'orbited', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+]);
 // Sounds (the turn-finished chime when sound is on, the notices' pings) play without a click on the page first, as on the Mac.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 nativeTheme.themeSource = 'dark';
@@ -756,6 +761,15 @@ const mascotAsset = createMascotAsset({
   localOk: STAGING || !RELEASE,
   enable: (on) => settings.set('mascotEnabled', on),
   onChange: (readinessChanged) => mascot.assetChanged(readinessChanged),
+});
+// Orbited as a video (orbited.js, the Mac's OrbitedVideo): the page's `cloud` { type: 'orbited', op } calls (the dashboard's page
+// only); its `orbited` events go back to that page as a window event, `{ season, state, … }`, as the Mac's do. Plain http to
+// this PC only in a staging package or a run from the sources, never in a release.
+const orbited = createOrbited({
+  app, net, staging: STAGING, localOk: STAGING || !RELEASE,
+  downloads: () => app.getPath('downloads'),
+  name: () => cloud.json().hackerName,
+  emit: (d) => run(dashView, `window.dispatchEvent(new CustomEvent('orbited', { detail: ${JSON.stringify(d)} }))`),
 });
 const mascot = createMascot({
   BrowserWindow, screen, WEB, webPrefs, checkPages, settings, asset: mascotAsset,
@@ -5621,6 +5635,10 @@ ipcMain.handle('atl:post', async (e, name, body) => {
         if (body.type === 'openChat') return openFriendChat(body.id);
         if (body.type === 'state') return cloudState();
         if (body.type === 'openSignIn') return openSignIn(body.url);
+        if (body.type === 'orbited') {
+          if (e.sender !== pageOf(dashView)) throw new Error('not this page');
+          return await orbited.handle(body);
+        }
         if (shareCard.handles(body.type)) {
           if (e.sender !== pageOf(dashView)) throw new Error('not this page');
           return await shareCard.handle(body);
@@ -6128,6 +6146,8 @@ function launchArgs(args, cwd, atLaunch = false) {
 app.whenReady().then(() => {
   guardSession(session.defaultSession); // again, should it have been made before 'session-created' was listened to
   if (PROBE && app.dock) app.dock.hide();
+  orbited.attach(session.defaultSession);
+  orbited.init();
   mascotAsset.init(); // the pak from an earlier run is hashed (off the main thread) before she may come up
   // Help › About Orbiterm: the name and the version (a staging build's says so, as the dashboard does).
   app.setAboutPanelOptions({ applicationName: 'Orbiterm', applicationVersion: cloudVersion() });

@@ -109,6 +109,8 @@ final class RadarView: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         // a theme's own (web/hooks.js).
         config.mediaTypesRequiringUserActionForPlayback = []
         config.lockInspector()
+        // Orbited's pre-rendered video, played from the downloaded file (OrbitedVideo.swift); set before the web view exists.
+        config.setURLSchemeHandler(OrbitedSchemeHandler(), forURLScheme: "orbited")
         let ucc = WKUserContentController()
         ucc.addUserScript(WKUserScript(source: Self.terminalLook, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // A note opened out of the dashboard goes in an app window of its own (NoteWindow), above the terminals.

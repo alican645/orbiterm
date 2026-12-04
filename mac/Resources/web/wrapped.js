@@ -860,12 +860,24 @@ window.Wrapped = (() => {
     if (c.onClick && c.onClick(x, y)) return;
     if (x < W * 0.28) go(idx - 1, x, y); else go(idx + 1, x, y);
   }
+  // Tab goes round the story's own buttons, the ones on top (the share sheet's, the start screen's, and the close button),
+  // never to the app behind it.
+  function tabRound(e) {
+    e.preventDefault();
+    const top = sheetEl.classList.contains('on') ? sheetEl : startEl.style.display !== 'none' ? startEl : null;
+    const els = [...root.querySelectorAll('button')]
+      .filter((b) => b.getClientRects().length && (b === E.close || (top ? top.contains(b) : !b.closest('.wr-sheet, .wr-start'))));
+    if (!els.length) return;
+    const i = els.indexOf(document.activeElement), n = els.length;
+    els[i < 0 ? (e.shiftKey ? n - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + n) % n].focus({ preventScroll: true });
+  }
   function togglePause() { hold.user = !hold.user; E.pause.style.opacity = hold.user ? 0.45 : 1; }
   // The story is modal: while it is open the app behind it gets no keys. Esc closes the share sheet, then the story.
   function onKey(e) {
     if (!isOpen) return;
     e.stopImmediatePropagation();
     if (e.key === 'Escape') { e.preventDefault(); if (sheetEl.classList.contains('on')) closeShare(); else close(); return; }
+    if (e.key === 'Tab') return tabRound(e);
     if (!playing) return;
     if (sheetEl.classList.contains('on')) return;
     const c = CARDS[idx];
@@ -920,7 +932,6 @@ window.Wrapped = (() => {
     mute: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>',
     share: '<svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-    entry: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.6l1.6 4.2 4.3 1.6-4.3 1.6L8 13.4 6.4 9 2.1 7.4l4.3-1.6z"/><path d="M13 11.2v3M11.5 12.7h3"/></svg>',
   };
   function build() {
     if (root) return;
@@ -929,7 +940,7 @@ window.Wrapped = (() => {
     root.hidden = true;
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', 'Orbited 2026');
+    root.setAttribute('aria-label', 'Orbited');
     root.innerHTML =
       `<button type="button" class="wr-x" data-wr="close" title="Kapat · Esc" aria-label="Kapat">${SVG.close}</button>` +
       '<div class="wr-stage">' +
@@ -941,7 +952,7 @@ window.Wrapped = (() => {
       '<div class="wr-sheet"><div class="wr-ttl">Story olarak paylaş · 1080×1920</div><img class="wr-shimg" alt="">' +
       '<div class="wr-btns"><button type="button" class="wr-shsave" data-wr="shSave">Kaydet</button><button type="button" data-wr="shCopy">Kopyala</button><button type="button" data-wr="shClose">Kapat</button></div>' +
       '<div class="wr-shnote" aria-live="polite"></div></div>' +
-      '<div class="wr-start"><h1>Orbited<br>2026</h1><p data-wr="sub"></p><button type="button" class="wr-go" data-wr="go">Orbited\'ını aç</button>' +
+      '<div class="wr-start"><h1>Orbited<br><span data-wr="year"></span></h1><p data-wr="sub"></p><button type="button" class="wr-go" data-wr="go">Orbited\'ını aç</button>' +
       '<div class="wr-keys">Tıkla: ileri · sol kenar: geri · basılı tut: durdur · ← → · Space · M · Esc: kapat</div></div>' +
       '</div>';
     document.body.appendChild(root);
@@ -972,6 +983,7 @@ window.Wrapped = (() => {
     E.save.onclick = () => openShare(CARDS.length - 1);
     E.again.onclick = () => { prev = null; idx = 0; t = 0; S.quiz = null; go(0); prev = null; };
     E.go.onclick = () => {
+      markWatched();
       startEl.style.display = 'none';
       try { Music.start(); } catch (err) { console.error('Orbited: no audio', err); }
       Music.layers(CARDS[0].layers);
@@ -983,14 +995,14 @@ window.Wrapped = (() => {
   let fontsReady = null;
   const fonts = () => (fontsReady = fontsReady || Promise.all([document.fonts.load('800 100px "Orbiterm Card"'), document.fonts.load('600 30px "Orbiterm Card Mono"')]).catch(() => {}));
 
-  /** Opens the story (start screen first: the music needs a click). Does nothing unless Wrapped is live with your data. */
-  function open() {
-    if (!live || isOpen) return;
+  /** Opens the in-app story (start screen first: the music needs a click). The fallback when the API sends no video. */
+  function openStory() {
+    if (!live || !live.data || isOpen || vOpen) return;
     build();
-    try { localStorage.setItem(seenKey(live.season), '1'); } catch {}
     D = live.data; CARDS = buildCards(D);
     barsEl.innerHTML = CARDS.map(() => '<div class="wr-bar"><i></i></div>').join('');
     const s = D.season;
+    E.year.textContent = live.season || (s && s.end ? s.end.slice(0, 4) : '');
     E.sub.textContent = s && s.start && s.end ? `İlk sezon · ${dateTr(s.start)} – ${dateTr(s.end)} ${s.end.slice(0, 4)}` : `Sezon ${live.season || ''}`.trim();
     idx = 0; t = 6; prev = null; S.quiz = null; S.waitIdle = 0; playing = false; drawFailed = false;
     hold.user = false; hold.press = false; closeShare();
@@ -1009,50 +1021,454 @@ window.Wrapped = (() => {
     closeShare(); Music.stop();
     pressId = null; clearTimeout(holdTimer); hold.press = false;
     root.hidden = true;
-    if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    // Just watched: the hand-over; unless Orbited went away meanwhile (signed out, an error): then neither card nor icon.
+    if (justWatched) { justWatched = false; if (live) handOver(); else show(); return; }
+    if (opener && opener.isConnected && opener !== document.body) opener.focus({ preventScroll: true });
+    else (icon || card?.querySelector('.orb-in'))?.focus({ preventScroll: true });
   }
 
-  // ---------- live gate ----------
-  const seenKey = (season) => `orbited.opened.${season || ''}`;
-  let btn = null, seq = 0;
-  function mountButton() {
-    if (btn) return;
-    const anchor = document.getElementById('newchat');
-    if (!anchor) return;
-    btn = document.createElement('button');
-    btn.id = 'wrapped-open';
-    btn.type = 'button';
-    btn.className = 'topbtn icon wr-topbtn';
-    btn.hidden = true;
-    btn.title = 'Orbited 2026: sezonunun özeti';
-    btn.setAttribute('aria-label', 'Orbited 2026');
-    btn.innerHTML = SVG.entry;
-    anchor.parentElement.insertBefore(btn, anchor);
-    btn.addEventListener('click', open);
+
+  // ---------- the video player (the pre-rendered Orbited: VIDEO-CONTRACT.md) ----------
+  // The API sends `video`; the app downloads it in the background (native `orbited` bridge: sync / save / savePoster) and
+  // plays it from `src`. Same frame as the story (9:16, centred), tap right / → next chapter, tap left / ← previous,
+  // Space pause, M mute, Esc close. "Watched" = playback started.
+  let vroot = null, VE = {}, vOpen = false, vRaf = 0, vOpener = null, vCh = [0], vBars = [], vMuted = false, vStarted = false, vNoteT = 0, vSrc = '';
+  const VPLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.6.6 0 0 0 .9.5l11-6.8a.6.6 0 0 0 0-1l-11-6.8a.6.6 0 0 0-.9.5z" fill="currentColor" stroke="none"/></svg>';
+  const VAGAIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5"/></svg>';
+  function vBuild() {
+    if (vroot) return;
+    vroot = document.createElement('div');
+    vroot.className = 'wr-root wv-root';
+    vroot.hidden = true;
+    vroot.setAttribute('role', 'dialog');
+    vroot.setAttribute('aria-modal', 'true');
+    vroot.setAttribute('aria-label', 'Orbited');
+    vroot.tabIndex = -1; // it takes the focus when it opens: Space is pause there, not a press of the close button
+    vroot.innerHTML =
+      `<button type="button" class="wr-x" data-wv="close" title="Close · Esc" aria-label="Close">${SVG.close}</button>` +
+      '<div class="wr-stage wv-stage">' +
+      '<video class="wv-video" data-wv="video" playsinline preload="auto"></video>' +
+      '<div class="wv-hit" data-wv="hit"></div>' +
+      '<div class="wr-bars" data-wv="bars"></div>' +
+      `<div class="wr-tools"><button type="button" class="wr-ib" data-wv="pause" title="Pause (Space)" aria-label="Pause">${SVG.pause}</button><button type="button" class="wr-ib" data-wv="mute" title="Sound (M)" aria-label="Sound">${SVG.mute}</button></div>` +
+      `<button type="button" class="wv-big" data-wv="big" aria-label="Play">${VPLAY}</button>` +
+      '<div class="wv-bottom"><div class="wv-note" data-wv="note" role="status" aria-live="polite"></div>' +
+      '<div class="wv-btns"><button type="button" class="wr-save" data-wv="saveV">Save video</button><button type="button" class="wr-again" data-wv="saveI">Save image</button></div></div>' +
+      '</div>';
+    document.body.appendChild(vroot);
+    vroot.querySelectorAll('[data-wv]').forEach((el) => (VE[el.dataset.wv] = el));
+    const v = VE.video;
+    v.addEventListener('playing', () => { if (!vStarted) { vStarted = true; markWatched(); } vSync(); });
+    v.addEventListener('pause', vSync);
+    v.addEventListener('play', vSync);
+    v.addEventListener('ended', vSync);
+    v.addEventListener('error', vFailed);
+    VE.hit.addEventListener('pointerup', (e) => {
+      if (e.button !== 0) return;
+      const r = VE.hit.getBoundingClientRect();
+      vGo(e.clientX - r.left < r.width * 0.28 ? -1 : 1);
+    });
+    VE.close.onclick = closeVideo;
+    VE.pause.onclick = vToggle;
+    VE.big.onclick = vToggle;
+    VE.mute.onclick = vMute;
+    VE.saveV.onclick = () => vSave('save', 'Saved to Downloads');
+    VE.saveI.onclick = () => vSave('savePoster', 'Image saved to Downloads');
+    addEventListener('keydown', vKey, true);
   }
-  /** Asks the API whether Wrapped is live; shows the entry, and opens it once per season when `auto`. Any error, a 404 from an
-   *  older API included, means "not live", silently. */
-  async function check(auto) {
+  function vNote(t) { VE.note.textContent = t; clearTimeout(vNoteT); if (t) vNoteT = setTimeout(() => { VE.note.textContent = ''; }, 4000); }
+  async function vSave(op, ok) {
+    const h = bridge();
+    if (!h) return vNote('Saving needs the app');
+    const r = await h.postMessage({ type: 'orbited', op }).catch(() => null);
+    vNote(r && r.ok ? ok : 'Could not save, try again');
+  }
+  function vSync() {
+    const v = VE.video;
+    vroot.classList.toggle('paused', v.paused || v.ended);
+    VE.big.innerHTML = v.ended ? VAGAIN : VPLAY;
+    VE.big.setAttribute('aria-label', v.ended ? 'Watch again' : 'Play');
+    VE.pause.style.opacity = v.paused && !v.ended ? 0.45 : 1;
+    VE.pause.setAttribute('aria-pressed', v.paused && !v.ended ? 'true' : 'false');
+  }
+  function vToggle() {
+    const v = VE.video;
+    if (v.ended) { v.currentTime = 0; v.play().catch(() => {}); } else if (v.paused) v.play().catch(() => {}); else v.pause();
+  }
+  function vMute() { vMuted = !vMuted; VE.video.muted = vMuted; VE.mute.style.opacity = vMuted ? 0.45 : 1; VE.mute.setAttribute('aria-pressed', vMuted ? 'true' : 'false'); }
+  function vGo(dir) {
+    const v = VE.video, ms = v.currentTime * 1000;
+    let cur = 0;
+    vCh.forEach((c, i) => { if (ms >= c - 50) cur = i; });
+    if (dir > 0) {
+      if (cur + 1 < vCh.length) v.currentTime = vCh[cur + 1] / 1000;
+      else { v.currentTime = v.duration || v.currentTime; return; } // past the last chapter: the end
+    } else v.currentTime = (ms - vCh[cur] > 1500 || cur === 0 ? vCh[cur] : vCh[cur - 1]) / 1000;
+    if (v.paused && !v.ended) v.play().catch(() => {});
+    else if (v.ended) v.play().catch(() => {});
+  }
+  function vTick() {
+    const v = VE.video, ms = v.currentTime * 1000, dur = (v.duration || (live && live.video && live.video.durationMs / 1000) || 0) * 1000;
+    vBars.forEach((b, i) => {
+      const a = vCh[i], z = i + 1 < vCh.length ? vCh[i + 1] : dur;
+      b.style.width = `${ms >= z ? 100 : ms <= a || z <= a ? 0 : ((ms - a) / (z - a)) * 100}%`;
+    });
+    vRaf = requestAnimationFrame(vTick);
+  }
+  function vKey(e) {
+    if (!vOpen) return;
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') { e.preventDefault(); return closeVideo(); }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const els = [...vroot.querySelectorAll('button')].filter((b) => b.getClientRects().length);
+      if (!els.length) return;
+      const i = els.indexOf(document.activeElement), n = els.length;
+      return els[i < 0 ? (e.shiftKey ? n - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + n) % n].focus({ preventScroll: true });
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); vGo(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); vGo(-1); }
+    else if (e.key === ' ' && document.activeElement?.tagName !== 'BUTTON') { e.preventDefault(); vToggle(); }
+    else if (e.key === 'm' || e.key === 'M') vMute();
+  }
+  /** The file can't be played: a newer render that replaced it while it played goes on from the same moment; else back to
+   *  the in-app story if the API sent the numbers, else the entry goes away. */
+  function vFailed() {
+    if (!vOpen) return;
+    const v = VE.video;
+    if (live && live.video && live.src && live.src !== vSrc) {
+      const at = v.currentTime || 0;
+      vSrc = live.src;
+      v.src = vSrc;
+      try { v.currentTime = at; } catch {}
+      v.play().catch(() => {});
+      return;
+    }
+    const data = !!(live && live.data);
+    if (live) { live.video = null; live.src = ''; }
+    closeVideo();
+    if (data) openStory(); else show(); // nothing left to play: the card or icon goes (no dead button)
+  }
+  function openVideo() {
+    if (!live || !live.video || !live.src || vOpen || isOpen) return;
+    vBuild();
+    const v = VE.video, info = live.video;
+    vCh = [...new Set((Array.isArray(info.chapters) ? info.chapters : []).map(Number).filter((n) => Number.isFinite(n) && n >= 0).map(Math.round))].sort((a, b) => a - b);
+    if (!vCh.length || vCh[0] > 0) vCh.unshift(0);
+    VE.bars.innerHTML = vCh.map(() => '<div class="wr-bar"><i></i></div>').join('');
+    vBars = [...VE.bars.querySelectorAll('i')];
+    VE.saveI.hidden = !info.posterUrl;
+    vNote('');
+    vStarted = false;
+    v.muted = vMuted;
+    vSrc = live.src;
+    v.src = vSrc;
+    vOpener = document.activeElement;
+    vroot.hidden = false; vOpen = true;
+    vSync();
+    v.play().catch(() => {}); // the click that opened it is the gesture; if it is refused, the big Play button is there
+    cancelAnimationFrame(vRaf); vRaf = requestAnimationFrame(vTick);
+    vroot.focus({ preventScroll: true });
+  }
+  function closeVideo() {
+    if (!vOpen) return;
+    vOpen = false; cancelAnimationFrame(vRaf); clearTimeout(vNoteT);
+    try { VE.video.pause(); VE.video.removeAttribute('src'); VE.video.load(); } catch {}
+    vroot.hidden = true;
+    if (justWatched) { justWatched = false; if (live) handOver(); else show(); return; }
+    if (vOpener && vOpener.isConnected && vOpener !== document.body) vOpener.focus({ preventScroll: true });
+    else (icon || card?.querySelector('.orb-in'))?.focus({ preventScroll: true });
+  }
+  /** Card or icon pressed: the video if the API sent one (it always wins), else the in-app story. */
+  function open() { if (live && live.video) openVideo(); else openStory(); }
+  const closeAny = () => (vOpen ? closeVideo() : close());
+
+  // ---------- the entry: a card on the dashboard until the story was watched once, then an icon on the activity bar ----------
+  // Nothing opens by itself. "Watched" = the start screen's button was pressed (markWatched); it is kept on this device
+  // (localStorage, per season) and on the account (POST v1/wrapped/watched; `watched` in GET v1/wrapped).
+  const seenKey = (season) => `orbited.opened.${season || ''}`;
+  let seq = 0, card = null, icon = null, justWatched = false, announced = '', liveEl = null;
+  const local = (k) => { try { return localStorage.getItem(k) === '1'; } catch { return false; } };
+  const keep = (k) => { try { localStorage.setItem(k, '1'); } catch {} };
+  // Before the rename the key was wrapped.opened.<season> (a tester whose story opened by itself): that counts too.
+  // The entry shows once there is something to play: a downloaded video (it always wins when the API sent one) or, with no
+  // video, the numbers for the in-app story.
+  const entry = () => !!live && (live.video ? !!live.src : !!live.data);
+  // With a video, "watched" belongs to the version of the file that is ready (live.srcVersion): a re-rendered video (higher
+  // version) is unwatched again once it is ready. Only the interactive-story fallback (no video) uses the season keys.
+  const verKey = (season, v) => `orbited.opened.${season || ''}.v${v}`;
+  const watched = () => {
+    if (!live) return false;
+    if (live.video) {
+      const v = live.srcVersion || 0;
+      return live.watchedVersion >= v || local(verKey(live.season, v));
+    }
+    return live.watched === true || local(seenKey(live.season)) || local(`wrapped.opened.${live.season || ''}`);
+  };
+
+  const PLAY = '<svg viewBox="0 0 9 10" aria-hidden="true"><path d="M1.2.5 8.3 4.6a.46.46 0 0 1 0 .8L1.2 9.5A.47.47 0 0 1 .5 9.1V.9a.47.47 0 0 1 .7-.4z"/></svg>';
+  let uid = 0;
+
+  // The sun low in the corner, the orbit round it, you on the orbit. 328 x 114 units = the card at its usual size
+  // (20.5rem x 7.125rem); it keeps its right edge and its height, so a narrower card only loses sky on the left.
+  function art() {
+    const n = ++uid;
+    const stars = [[18, 14, 0.5, 0.2], [64, 9, 0.6, 0.28], [112, 20, 0.5, 0.18], [150, 10, 0.7, 0.4], [176, 30, 0.5, 0.28], [208, 12, 0.8, 0.55], [232, 34, 0.5, 0.35], [258, 8, 0.6, 0.5], [284, 22, 0.5, 0.3], [312, 10, 0.7, 0.45], [196, 52, 0.5, 0.3], [222, 104, 0.5, 0.25], [170, 100, 0.5, 0.2], [44, 104, 0.5, 0.14]]
+      .map(([x, y, r, o]) => `<circle class="star" cx="${x}" cy="${y}" r="${r}" opacity="${o}"/>`).join('');
+    const you = (side) => `<g class="orb-you ${side}"><path d="M0 1.7-24 0 0-1.7z" fill="url(#orb-tail-${n})" opacity="0.9"/><circle class="glow" r="4.6"/><circle class="head" r="2.1"/></g>`;
+    return `<span class="orb-art" aria-hidden="true"><svg viewBox="0 0 328 114" focusable="false">
+      <defs>
+        <radialGradient id="orb-sun-${n}" cx="0.34" cy="0.26" r="0.86"><stop class="s0" offset="0"/><stop class="s1" offset="0.26"/><stop class="s2" offset="0.6"/><stop class="s3" offset="1"/></radialGradient>
+        <radialGradient id="orb-bloom-${n}"><stop class="b0" offset="0.5"/><stop class="b1" offset="1"/></radialGradient>
+        <linearGradient id="orb-tail-${n}" x1="1" x2="0"><stop class="t0" offset="0"/><stop class="t1" offset="1"/></linearGradient>
+        <clipPath id="orb-clip-${n}"><circle cx="306" cy="84" r="64"/></clipPath>
+      </defs>
+      ${stars}
+      <circle class="rise" cx="306" cy="84" r="112" fill="url(#orb-bloom-${n})"/>
+      <g transform="rotate(14 306 84)"><ellipse class="ring" cx="306" cy="84" rx="104" ry="27"/>${you('back')}</g>
+      <g class="rise">
+        <circle class="sun" cx="306" cy="84" r="64" fill="url(#orb-sun-${n})"/>
+        <g clip-path="url(#orb-clip-${n})"><path class="band" d="M236 62q40-9 100-2v9q-60-7-100 2z"/><path class="band" d="M236 86q44-8 100-1v6q-56-7-100 1z"/><path class="band" d="M240 104q40-6 96 0v5q-56-6-96 0z"/></g>
+        <path class="rim" d="M246.5 60.5A64 64 0 0 1 300 20.3"/>
+      </g>
+      <g transform="rotate(14 306 84)"><path class="ring front" d="M202 84a104 27 0 1 0 208 0"/><path class="ring over" d="M202 84a104 27 0 1 0 208 0" clip-path="url(#orb-clip-${n})"/>${you('front')}</g>
+    </svg></span>`;
+  }
+  // The same picture in 2rem, for the one-line card.
+  function mini() {
+    const n = ++uid;
+    return `<svg class="orb-mini orb-art-s" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><defs><radialGradient id="orb-sun-${n}" cx="0.34" cy="0.26" r="0.86"><stop class="s0" offset="0"/><stop class="s1" offset="0.26"/><stop class="s2" offset="0.6"/><stop class="s3" offset="1"/></radialGradient></defs>
+      <g transform="rotate(-20 16 16)"><ellipse class="ring" cx="16" cy="16" rx="14.5" ry="5"/></g><circle cx="16" cy="16" r="8.2" fill="url(#orb-sun-${n})"/>
+      <g transform="rotate(-20 16 16)"><path class="ring front" d="M1.5 16a14.5 5 0 1 0 29 0"/><circle class="head" cx="6.4" cy="19.6" r="1.9"/></g></svg>`;
+  }
+
+  const words = (season) => `Your ${season} Orbited is&nbsp;ready`;
+  /** "10 cards · 2 min", worked out from the cards this account really has. */
+  function subline() {
+    if (live.video) {
+      const n = Array.isArray(live.video.chapters) ? live.video.chapters.length : 0, ms = Number(live.video.durationMs) || 0;
+      return n && ms ? `${n} cards · ${Math.max(1, Math.ceil(ms / 60000))} min` : '';
+    }
+    let n = 0, sec = 0;
+    try { const cs = buildCards(live.data); n = cs.length; sec = cs.reduce((s, c) => s + (c.dur || 0), 0); } catch {}
+    return n ? `${n} cards · ${Math.max(1, Math.ceil(sec / 60))} min` : '';
+  }
+  const cardHtml = (season) =>
+    `<section class="orb-card orb-a orb-run" aria-label="Orbited ${season}"><button type="button" class="orb-in" data-orb="watch">${art()}${mini()}` +
+    `<span class="orb-eyebrow">Orbited · ${season}</span><span class="orb-title">${words(season)}</span>` +
+    `<span class="orb-row"><span class="orb-cta">${PLAY}Watch</span><span class="orb-sub">${subline()}</span></span></button></section>`;
+  const ICON_LAP = '<svg class="orb-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12.2" r="5.5"/><path d="M5.2 12.34A10.4 4-30 0 0 2.99 17.4 10.4 4-30 0 0 21.01 7 10.4 4-30 0 0 15.52 6.38"/><circle class="you" r="2" transform="translate(21.01 7)"/></svg>';
+  const iconHtml = (season) =>
+    `<button type="button" id="orbited-open" class="vs-ab orb-ab" title="Orbited ${season} · watch your season again" aria-label="Orbited ${season}: watch your season again">${ICON_LAP}</button>`;
+
+  const stillMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /** The card's place: right under research.feed. Not there: above note; neither in the column: first in it; the whole
+   *  column hidden: on the map's corner. Also the icon's place: right under the bell. */
+  function place() {
+    if (card && card.isConnected !== undefined) {
+      const right = document.getElementById('right'), app = document.getElementById('app');
+      const shown = (id) => { const p = document.getElementById(id); return p && p.parentElement === right && !p.classList.contains('pl-hidden') ? p : null; };
+      if (right && app) {
+        if (app.classList.contains('no-right')) { const mw = document.getElementById('mapwrap'); if (mw && card.parentElement !== mw) mw.appendChild(card); }
+        else {
+          const research = shown('p-research'), notes = shown('p-notes');
+          if (research) { if (research.nextElementSibling !== card) research.after(card); }
+          else if (notes) { const at = notes.previousElementSibling?.classList.contains('pl-sash') ? notes.previousElementSibling : notes; if (at.previousElementSibling !== card) at.before(card); }
+          else if (right.firstElementChild !== card) right.prepend(card);
+        }
+      }
+    }
+    if (icon) {
+      const bell = document.querySelector('#activity [data-view=notifications]');
+      if (bell) { if (bell.nextElementSibling !== icon) bell.after(icon); }
+      else if (!icon.isConnected) document.querySelector('#activity .vs-ab-foot')?.before(icon);
+    }
+  }
+  function announce(season) {
+    if (announced === season) return;
+    announced = season;
+    if (!liveEl) {
+      liveEl = document.createElement('div');
+      liveEl.setAttribute('aria-live', 'polite');
+      liveEl.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap';
+      document.body.appendChild(liveEl);
+    }
+    liveEl.textContent = '';
+    setTimeout(() => { liveEl.textContent = `Your ${season} Orbited is ready`; }, 50);
+  }
+  function mountCard(arrive) {
+    if (card) { card.querySelector('.orb-sub').textContent = subline(); return; }
+    const tpl = document.createElement('div');
+    tpl.innerHTML = cardHtml(live.season);
+    card = tpl.firstElementChild;
+    card.querySelector('[data-orb=watch]').addEventListener('click', open);
+    if (arrive && !stillMotion()) { card.classList.add('arrive'); card.addEventListener('animationend', (e) => { if (e.target === card) card.classList.remove('arrive'); }); }
+    document.body.appendChild(card);
+    place();
+  }
+  function mountIcon() {
+    if (icon) return icon;
+    const tpl = document.createElement('div');
+    tpl.innerHTML = iconHtml(live.season);
+    icon = tpl.firstElementChild;
+    icon.addEventListener('click', open);
+    document.body.appendChild(icon);
+    place();
+    return icon;
+  }
+  function unmount() { card?.remove(); icon?.remove(); document.querySelector('.orb-coach')?.remove(); card = icon = null; }
+
+  // The first time the story closes: the card's light flies to the bar, the icon lights up, one line says where it went.
+  function coach(btn) {
+    document.querySelector('.orb-coach')?.remove();
+    const c = document.createElement('div');
+    c.className = 'orb-coach';
+    c.setAttribute('role', 'status');
+    c.innerHTML = '<b>Your Orbited</b> is here now. Watch it again any time.';
+    document.body.appendChild(c);
+    const r = btn.getBoundingClientRect();
+    c.style.left = `${Math.round(r.right + 12)}px`;
+    c.style.top = `${Math.round(r.top + r.height / 2 - c.offsetHeight / 2)}px`;
+    const bye = () => { if (!c.isConnected) return; c.classList.add('bye'); setTimeout(() => c.remove(), 220); };
+    setTimeout(bye, 6000);
+    return bye;
+  }
+  function fresh(btn) {
+    btn.classList.add('fresh');
+    const bye = coach(btn);
+    const calm = () => { btn.classList.remove('fresh', 'land'); bye(); ['pointerenter', 'focus', 'click'].forEach((e) => btn.removeEventListener(e, calm)); };
+    ['pointerenter', 'focus', 'click'].forEach((e) => btn.addEventListener(e, calm));
+    setTimeout(calm, 20000);
+  }
+  function handOver() {
+    const c = card, btn = mountIcon();
+    btn.hidden = false;
+    const focusIt = () => btn.focus({ preventScroll: true });
+    const onScreen = c && c.isConnected && c.offsetParent !== null;
+    if (!c || !onScreen) { c?.remove(); card = null; focusIt(); return fresh(btn); }
+    const head = c.querySelector('.orb-you.front .head') || c.querySelector('.orb-mini') || c;
+    const a = (c.querySelector('.orb-art')?.offsetParent ? head : c).getBoundingClientRect();
+    card = null;
+    c.classList.remove('arrive');
+    if (stillMotion()) { c.remove(); focusIt(); return fresh(btn); }
+    c.classList.add('leave');
+    c.addEventListener('animationend', (e) => e.target === c && c.remove());
+    setTimeout(() => c.remove(), 900);
+    btn.style.visibility = 'hidden';
+    const b = btn.getBoundingClientRect();
+    const from = [a.left + a.width / 2, a.top + a.height / 2], to = [b.left + b.width / 2, b.top + b.height / 2];
+    // an arc: it leaves upward, then falls to the bar; four fainter lights follow it, a comet's tail
+    const mid = [from[0] + (to[0] - from[0]) * 0.45, Math.min(from[1], to[1]) - 70];
+    const at = ([x, y], k) => `translate(${x}px, ${y}px) scale(${k})`;
+    const fly = (i) => {
+      const dot = document.createElement('i');
+      dot.className = 'orb-fly';
+      document.body.appendChild(dot);
+      const k = 1 - i * 0.17, o = 1 - i * 0.2;
+      return dot.animate([{ transform: at(from, 0.6 * k), opacity: 0 }, { transform: at(from, 1.3 * k), opacity: o, offset: 0.12 }, { transform: at(mid, 1.15 * k), opacity: o, offset: 0.55 }, { transform: at(to, 0.7 * k), opacity: o }],
+        { duration: 760, delay: i * 34, easing: 'cubic-bezier(0.45, 0, 0.2, 1)', fill: 'backwards' }).finished.then(() => dot.remove(), () => dot.remove());
+    };
+    const lead = fly(0);
+    for (let i = 1; i < 5; i++) fly(i);
+    lead.then(() => { btn.style.visibility = ''; btn.classList.add('land'); focusIt(); fresh(btn); });
+  }
+
+  /** No Orbited: neither. Not watched: the card. Watched: the icon. */
+  function show(announceIt, arrive) {
+    if (!live || !entry()) return unmount();
+    if (watched()) { card?.remove(); card = null; mountIcon(); place(); return; }
+    icon?.remove(); icon = null;
+    mountCard(arrive);
+    if (announceIt) announce(live.season);
+  }
+  /** The story's start button was pressed: from now on it is watched (here at once, on the account if the API knows how). */
+  function markWatched() {
+    if (!live || watched()) return;
+    if (live.video) {
+      const v = live.srcVersion || 0;
+      keep(verKey(live.season, v)); live.watchedVersion = Math.max(live.watchedVersion || 0, v); justWatched = true;
+      tell(live.season, v);
+    } else {
+      keep(seenKey(live.season)); live.watched = true; justWatched = true;
+      tell(live.season);
+    }
+  }
+  // The account is told; a call that didn't go through (offline, an error) is sent again at this page's next check, while
+  // the API still says not watched and the account is the same one (an `account` event forgets it).
+  let unsent = null; // { season, version? }
+  function tell(season, version) {
+    const mine = unsent = version ? { season, version } : { season };
+    try {
+      Promise.resolve(window.Social?.call?.('POST', 'v1/wrapped/watched', mine))
+        .then((r) => { if (r && !r.error && unsent === mine) unsent = null; }, () => {});
+    } catch {}
+  }
+
+  /** Asks the API whether Orbited is live and has your numbers; shows the card or the icon (never opens the story). Any error,
+   *  a 404 from an older API included, means "not live", silently. */
+  let shownOnce = false;
+  async function check(announceIt) {
     const my = ++seq;
     let r = null;
     try { r = window.Social && Social.call ? await Social.call('GET', 'v1/wrapped') : null; } catch { r = null; }
     if (my !== seq) return;
-    const ok = !!r && !r.error && r.live === true && !!r.data && typeof r.data === 'object';
-    live = ok ? { season: String(r.season || ''), data: r.data } : null;
-    if (btn) btn.hidden = !live;
-    if (!live || !auto || isOpen) return;
-    let seen = false;
-    try { seen = localStorage.getItem(seenKey(live.season)) === '1'; } catch {}
-    if (!seen) open();
+    const obj = (x) => !!x && typeof x === 'object';
+    const ok = !!r && !r.error && r.live === true && (obj(r.data) || obj(r.video));
+    const was = live;
+    let video = ok && obj(r.video) ? r.video : null;
+    let vid = null;
+    // A video: the app downloads it (or already has it); the answer says where it stands. An app that can't (an older one, a
+    // plain browser) leaves the in-app story as it was.
+    if (video) {
+      vid = await nativeSync(String(r.season || ''), video);
+      if (my !== seq) return;
+      if (!vid || vid.state === 'none' || (vid.state === 'failed' && vid.error === 'bad_video')) { video = null; vid = null; }
+    }
+    live = ok ? { season: String(r.season || ''), data: obj(r.data) ? r.data : null, watched: r.watched === true, video, src: '', srcVersion: 0, watchedVersion: 0 } : null;
+    const same = !!live && !!was && was.season === live.season;
+    if (live && video) {
+      const vn = (x) => Number(x) || 0;
+      if (vid && vid.state === 'ready' && vid.src) { live.src = vid.src; live.srcVersion = vn(vid.version != null ? vid.version : video.version); }
+      // the file from before stays playable while a newer render downloads
+      else if (same && was.video) { live.src = was.src; live.srcVersion = was.srcVersion; }
+      live.watchedVersion = Math.max(same ? vn(was.watchedVersion) : 0, vn(r.watchedVersion), r.watched === true ? vn(video.version) : 0);
+    }
+    if (live && !video && same && was.watched) live.watched = true;
+    if (live && unsent && unsent.season === live.season) {
+      const srv = Math.max(Number(r.watchedVersion) || 0, r.watched === true && video ? Number(video.version) || 0 : 0);
+      const done = unsent.version ? srv >= unsent.version : r.watched === true;
+      if (done) unsent = null; else tell(unsent.season, unsent.version);
+    }
+    // The story or video is open and was just watched: the hand-over at its close shows what is right then.
+    if ((isOpen || vOpen) && justWatched) return;
+    if (live && was && was.season !== live.season) unmount();
+    show(announceIt, !shownOnce);
+    if (live && entry()) shownOnce = true;
   }
+  /** The native side's `orbited` sync: download in the background, answer { state, src?, version?, got?, total? }; null if the app can't. */
+  async function nativeSync(season, video) {
+    const h = bridge();
+    if (!h || !season) return null;
+    try { const a = await h.postMessage({ type: 'orbited', op: 'sync', season, video }); return a && typeof a === 'object' ? a : null; } catch { return null; }
+  }
+  // The native side tells every change (the download finishing is what makes the card appear), `{ season, state, … }` on
+  // both platforms; another season's news is not this one's.
+  addEventListener('orbited', (e) => {
+    const d = (e && e.detail) || {};
+    if (!live || !live.video || (d.season != null && String(d.season) !== live.season)) return;
+    if (d.state === 'ready' && d.src) { const first = !live.src; live.src = d.src; live.srcVersion = Number(d.version != null ? d.version : live.video.version) || 0; if (!(vOpen && justWatched)) show(first, first); }
+    else if (d.state === 'none') { live.src = ''; if (!vOpen) show(); }
+  });
   function boot() {
-    mountButton();
     window.Social?.on?.((ev) => {
-      if (ev.type === 'wrapped_live' || ev.type === 'hello' || ev.type === 'account') check(true);
+      if (ev.type === 'wrapped_live') check(true);
+      else if (ev.type === 'hello') check(false);
+      else if (ev.type === 'account') { unsent = null; check(false); }
     });
-    setTimeout(() => check(true), 2500);
+    setTimeout(() => check(false), 2500);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 
-  return { open, close, check, isOpen: () => isOpen };
+  return { open, close: closeAny, check, place, isOpen: () => isOpen || vOpen };
 })();
