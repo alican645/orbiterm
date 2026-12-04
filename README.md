@@ -31,8 +31,14 @@
 - **Codex and Antigravity too.** Their sessions are planets of their own, read from their own logs: working, waiting
   for your approval or your turn, what you asked and the command they run; Antigravity's subagents show as workers, as
   Claude's do. Gemini, OpenCode, Aider, Cursor's agent, Copilot and other AI coding tools in a terminal are planets too.
-- **Each chat in its own window**, running in a detached session: close the window or quit the app and Claude keeps
-  working; the window comes back with its history.
+- **Each chat in its own window.** Closing the window only hides it; the chat keeps running. On the Mac, chats end when
+  you quit the app, and after an update's restart or a crash their windows come back and Claude, Codex or Antigravity
+  picks up the same conversation. On Windows they run in a session host apart from the app, so they keep working after
+  you quit and come back at the next launch.
+- **Usage limits** across the top: what's left of each AI's 5-hour and weekly limit, a column for Claude, Codex and
+  each group of Antigravity models, and when it fills again. Claude's are your account's, so use on claude.ai counts
+  too; they come from Claude Code's status line, which Orbiterm points at a small script (a status line you had still
+  runs).
 - **Terminals** for dev servers and tests fly around the orbit as cars and park when they're idle.
 - **Source Control** as in VS Code, for every repo your sessions work in: changes, commit, the history graph and diffs.
 - **Themes**: twelve colour themes (Dracula, Tokyo Night, Catppuccin, Nord…) for the whole app, terminals included.
@@ -70,6 +76,12 @@ The full Privacy Notice and the Terms of Use are at https://orbiterm.dev/privacy
 - Notes stay on your computer, encrypted, unless you share one. A shared note is stored on the server so the friends you invite can edit it with you: encrypted at rest like messages (the server can read it; it isn't end-to-end encrypted), sent only to those friends, and deleted from the server when the owner stops sharing it or deletes it. A shared note shows on every Mac of your account (Windows later); your other notes don't.
 - Settings can hide your active time from friends and your name on the leaderboard and the Tokens board, keep which
   AI and model you use from friends, and stop sending your token counts.
+- Once you sign in (GitHub or e-mail) you have a public page at `orbiterm.dev/u/<name>/<tag>`: your level, rank and XP,
+  leaderboard places, a year of daily active time and your flame, the AI tools and models you use with their token
+  counts, your badges, your links, and your GitHub calendar if you turned it on. It's on by default, except for accounts
+  already Anonymous on the leaderboard. The part that shows when you work (hours of the day, days of the week) is off
+  until you turn it on. Each part has its own switch in Settings · Privacy, under "your profile". The page asks search
+  engines not to index it and never shows your e-mail, friends, messages or whether you're online.
 - Discord presence (on unless Settings · DISCORD turns it off) tells the Discord app on your computer how many
   sessions run and the AI tools at work, for your Discord profile, with your level; the project folders' names and
   today's active time each have their own switch. Never prompts, code or file names.
@@ -80,7 +92,12 @@ The full Privacy Notice and the Terms of Use are at https://orbiterm.dev/privacy
 ## How it works
 
 - `mac/` is the Mac app: Swift (SwiftPM), AppKit and [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm). Every
-  chat and terminal runs in a detached `/usr/bin/screen` session, which is why they survive the app quitting.
+  chat and terminal runs in a pty the app opens itself (`PtySession.swift`) and ends with the app. The open sessions are
+  kept in a file, so after an update's restart or a crash each one starts again and its AI resumes (`claude --resume`,
+  `codex resume`, `agy --conversation`). `/usr/bin/screen` is only used for sessions an older build left running,
+  until they end.
+- `windows/` is the Windows app (Electron). Its chats and terminals run in pseudo consoles (ConPTY) inside a session
+  host (`windows/src/host.cs`) that keeps going when the app quits, restarts or updates.
 - The dashboard is a web page in a `WKWebView` (`mac/Resources/web`); the app feeds it and answers its requests. The
   orbit map is three.js (`mac/orbit`, built into `mac/Resources/web/orbit.js`).
 - Source Control looks like VS Code because it's made from it: `mac/tools/vscode-assets.py` takes VS Code's icon font,
