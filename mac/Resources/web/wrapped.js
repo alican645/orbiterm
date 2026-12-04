@@ -1,6 +1,6 @@
 'use strict';
 
-// Orbiterm Wrapped: the season's story, a full-window overlay over the dashboard. Every card is a pure function of
+// Orbited (Orbiterm Wrapped): the season's story, a full-window overlay over the dashboard. Every card is a pure function of
 // (time, data) drawn on one 1080x1920 canvas, so the story plays live in the app and the same code can later export a
 // frame-exact PNG or MP4 on the user's own device. The data is the API's (`GET /v1/wrapped`): the entry (a top-bar
 // button) stays hidden until Wrapped is live and has your numbers; it opens by itself once per season, and again when
@@ -103,7 +103,7 @@ window.Wrapped = (() => {
     return w;
   }
   function footer(ctx, color, alpha = 0.5) {
-    txt(ctx, 'ORBITERM WRAPPED', 80, 1868, { size: 22, mono: true, color, alpha });
+    txt(ctx, 'ORBITERM · ORBITED', 80, 1868, { size: 22, mono: true, color, alpha });
     txt(ctx, 'orbiterm.dev', 1000, 1868, { size: 22, mono: true, color, alpha, align: 'right' });
   }
   function flame(ctx, x, y, s, ph) {
@@ -258,7 +258,7 @@ window.Wrapped = (() => {
           for (let i = 0; i < 5; i++) { ctx.fillStyle = `rgba(90,26,8,${0.1 + (i % 2) * 0.06})`; ctx.fillRect(0, py - pr + 120 + i * 150 + Math.sin(t + i) * 10, W, 40 + i * 6); }
           ctx.restore();
           ring(0, Math.PI);
-          txt(ctx, 'ORBITERM WRAPPED · SEZON 1', 84, 300, { size: 28, mono: true, color: C.amber, alpha: seg(t, 0.3, 1) });
+          txt(ctx, 'ORBITED 2026 · SEZON 1', 84, 300, { size: 28, mono: true, color: C.amber, alpha: seg(t, 0.3, 1) });
           kin(ctx, 'Senin ilk sezonun.', 80, 520, t, 1.0, { size: 200, weight: 850, maxW: 920, lh: 0.98 });
           const pp = seg(t, 2.6, 3.2, ease.outBack);
           if (pp > 0) {
@@ -621,7 +621,7 @@ window.Wrapped = (() => {
           ctx.strokeStyle = 'rgba(12,10,18,0.25)'; ctx.lineWidth = 8; ctx.beginPath(); ctx.ellipse(980, 640, 520, 110, -0.2, 0, Math.PI * 2); ctx.stroke();
           ctx.restore();
           const a0 = seg(t, 0.3, 0.8);
-          txt(ctx, 'ORBITERM WRAPPED · SEZON 1', 84, 170, { size: 28, mono: true, color: C.ink, alpha: a0 });
+          txt(ctx, 'ORBITED 2026 · SEZON 1', 84, 170, { size: 28, mono: true, color: C.ink, alpha: a0 });
           txt(ctx, D.name, 80, 320, { size: fit(ctx, D.name, 920, 124, 900), weight: 900, color: C.ink, alpha: a0 });
           txt(ctx, `#${D.tag}`, 84, 385, { size: 38, mono: true, color: C.ink, alpha: a0 * 0.6 });
           pill(ctx, D.persona.name, 80 + (measure(ctx, D.persona.name, 46, 850) + 72) / 2, 500, { size: 46, weight: 850, bg: C.ink, color: C.amber, h: 96, padX: 36, scale: seg(t, 0.5, 1, ease.outBack) });
@@ -668,7 +668,7 @@ window.Wrapped = (() => {
     ctx.save();
     ctx.fillStyle = p.bg; ctx.fillRect(0, 0, W, H);
     posterDeco(ctx, p);
-    txt(ctx, 'ORBITERM WRAPPED 2026', 540, 300, { size: 30, mono: true, color: p.accent, align: 'center' });
+    txt(ctx, 'ORBITERM · ORBITED 2026', 540, 300, { size: 30, mono: true, color: p.accent, align: 'center' });
     txt(ctx, 'İLK SEZON', 540, 350, { size: 24, mono: true, color: p.fg, align: 'center', alpha: 0.55 });
     const ky = p.kickerY ?? 730;
     txt(ctx, p.kicker, 540, ky, { size: 34, mono: true, color: p.accent, align: 'center' });
@@ -842,7 +842,7 @@ window.Wrapped = (() => {
       for (const [at, name] of c.cues || []) if (t0 < at && at <= t) Music.fx(name);
       if (t >= c.dur) { if (idx < CARDS.length - 1) go(idx + 1); else t = c.dur; }
     }
-    try { draw(); } catch (err) { if (!drawFailed) { drawFailed = true; console.error('Wrapped: a frame failed', err); } }
+    try { draw(); } catch (err) { if (!drawFailed) { drawFailed = true; console.error('Orbited: a frame failed', err); } }
     updateBars();
   }
 
@@ -881,7 +881,7 @@ window.Wrapped = (() => {
   const bridge = () => window.webkit?.messageHandlers?.cloud || null;
   const png64 = (url) => url.slice(url.indexOf(',') + 1);
   let shUrl = '', shIdx = 0;
-  const shName = () => `orbiterm-wrapped-${String((live && live.season) || 'season').replace(/[^A-Za-z0-9]/g, '') || 'season'}-${shIdx + 1}.png`;
+  const shName = () => `orbiterm-orbited-${String((live && live.season) || 'season').replace(/[^A-Za-z0-9]/g, '') || 'season'}-${shIdx + 1}.png`;
   function openShare(i) {
     hold.sheet = true; shIdx = i; shNote.textContent = '';
     const c = document.createElement('canvas'); c.width = W; c.height = H;
@@ -929,7 +929,7 @@ window.Wrapped = (() => {
     root.hidden = true;
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', 'Orbiterm Wrapped');
+    root.setAttribute('aria-label', 'Orbited 2026');
     root.innerHTML =
       `<button type="button" class="wr-x" data-wr="close" title="Kapat · Esc" aria-label="Kapat">${SVG.close}</button>` +
       '<div class="wr-stage">' +
@@ -941,7 +941,7 @@ window.Wrapped = (() => {
       '<div class="wr-sheet"><div class="wr-ttl">Story olarak paylaş · 1080×1920</div><img class="wr-shimg" alt="">' +
       '<div class="wr-btns"><button type="button" class="wr-shsave" data-wr="shSave">Kaydet</button><button type="button" data-wr="shCopy">Kopyala</button><button type="button" data-wr="shClose">Kapat</button></div>' +
       '<div class="wr-shnote" aria-live="polite"></div></div>' +
-      '<div class="wr-start"><h1>Orbiterm<br>Wrapped</h1><p data-wr="sub"></p><button type="button" class="wr-go" data-wr="go">Wrapped\'ini aç</button>' +
+      '<div class="wr-start"><h1>Orbited<br>2026</h1><p data-wr="sub"></p><button type="button" class="wr-go" data-wr="go">Orbited\'ını aç</button>' +
       '<div class="wr-keys">Tıkla: ileri · sol kenar: geri · basılı tut: durdur · ← → · Space · M · Esc: kapat</div></div>' +
       '</div>';
     document.body.appendChild(root);
@@ -973,7 +973,7 @@ window.Wrapped = (() => {
     E.again.onclick = () => { prev = null; idx = 0; t = 0; S.quiz = null; go(0); prev = null; };
     E.go.onclick = () => {
       startEl.style.display = 'none';
-      try { Music.start(); } catch (err) { console.error('Wrapped: no audio', err); }
+      try { Music.start(); } catch (err) { console.error('Orbited: no audio', err); }
       Music.layers(CARDS[0].layers);
       idx = 0; t = 0; prev = null; S.quiz = null; playing = true;
       E.share.style.display = '';
@@ -1013,7 +1013,7 @@ window.Wrapped = (() => {
   }
 
   // ---------- live gate ----------
-  const seenKey = (season) => `wrapped.opened.${season || ''}`;
+  const seenKey = (season) => `orbited.opened.${season || ''}`;
   let btn = null, seq = 0;
   function mountButton() {
     if (btn) return;
@@ -1024,8 +1024,8 @@ window.Wrapped = (() => {
     btn.type = 'button';
     btn.className = 'topbtn icon wr-topbtn';
     btn.hidden = true;
-    btn.title = 'Orbiterm Wrapped';
-    btn.setAttribute('aria-label', 'Orbiterm Wrapped');
+    btn.title = 'Orbited 2026: sezonunun özeti';
+    btn.setAttribute('aria-label', 'Orbited 2026');
     btn.innerHTML = SVG.entry;
     anchor.parentElement.insertBefore(btn, anchor);
     btn.addEventListener('click', open);
