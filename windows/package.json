@@ -80,7 +80,7 @@
     },
     "publish": {
       "provider": "generic",
-      "url": "https://github.com/atalaykarahan/orbiterm-releases/releases/download/windows"
+      "url": "https://github.com/orbiterm/orbiterm-releases/releases/download/windows"
     },
     "electronFuses": {
       "runAsNode": false,
