@@ -200,7 +200,7 @@ window.Roadmap = (() => {
   function peopleHTML() {
     const a = builders();
     const few = a.length < 2;
-    const done = [...new Set(B.shipped.filter((x) => !x.team).map(whoName))];
+    const done = [...new Set(B.shipped.map(whoName))];
     const total = B.shippedTotal ?? B.shipped.length;
     const who = few ? done : a;
     if (!who.length) return '';
@@ -425,7 +425,7 @@ window.Roadmap = (() => {
       m = `Pull request #${it.pr}`;
       who = you ? `${av('you')}<b>You</b>` : `${av(whoName(it))}<b>${esc(whoName(it))}</b>`;
     } else {
-      m = it.version ? `Shipped in ${it.version}` : it.team ? 'Ships in next update' : 'Merged · ships in next update';
+      m = it.version ? `Shipped in ${it.version}` : 'Merged · ships in next update';
       who = `${av(whoName(it))}<b>${esc(whoName(it))}</b>`;
     }
     return (
@@ -484,7 +484,7 @@ window.Roadmap = (() => {
       columnHTML('open', openLine, B.open, B.open.length, '<div class="bld-empty">Nothing open right now.<small>New tasks open after each vote.</small><button class="bld-btn" type="button" data-jump="vote">Vote on what\'s next</button></div>') +
       columnHTML('build', 'Someone is on it right now.', building, B.building.length, '<div class="bld-empty">Nobody is building right now.</div>') +
       columnHTML('review', 'Built. Waiting for a review.', B.review, B.review.length) +
-      columnHTML('shipped', 'Merged. Out now, or in the next update.', B.shipped, total, '', total > B.shipped.length && !B.shipped.some((x) => x.team) ? `<a class="bld-btn plain more" href="${REPO}/pulls?q=is%3Apr+is%3Amerged" target="_blank" rel="noopener noreferrer">Show all ${total}</a>` : '') +
+      columnHTML('shipped', 'Merged. Out now, or in the next update.', B.shipped, total, '', total > B.shipped.length ? `<a class="bld-btn plain more" href="${REPO}/pulls?q=is%3Apr+is%3Amerged" target="_blank" rel="noopener noreferrer">Show all ${total}</a>` : '') +
       `</div>${made ? `<div class="vb-made">${made}</div>` : ''}</div>`
     );
   }
@@ -544,14 +544,6 @@ window.Roadmap = (() => {
 
   function otherSheet(it, kind, ups = '') {
     const nm = whoName(it);
-    if (it.team && kind === 'shipped') {
-      return {
-        inner:
-          `<div class="bld-person">${av('Atalay', 36)}<div><b>Atalay</b><small>The Orbiterm team built this. ${it.version ? `It shipped in ${esc(it.version)}.` : 'It ships in the next update.'}</small></div></div>` +
-          `<h4>Details</h4><dl class="bld-group"><div><dt>${it.version ? 'Shipped in' : 'Ships in'}</dt><dd>${esc(it.version || 'The next update')}</dd></div></dl>`,
-        foot: '',
-      };
-    }
     if (it.team) {
       return {
         inner: `<div class="bld-person">${av('Atalay', 36)}<div><b>Atalay</b><small>The Orbiterm team is building this one.</small></div></div>`,
