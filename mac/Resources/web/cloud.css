@@ -493,6 +493,37 @@
 .fbk-field textarea::placeholder { color: var(--dim2); }
 .fbk .pk-foot .fbk-status { min-height: 0; color: var(--dim); }
 .fbk .pk-foot .fbk-status.full { color: var(--amber); }
+
+/* -- restrictions: the chip after your name (red suspended, amber restricted, green an accepted appeal) and its window -- */
+#top .sx-chip { flex: none; height: 1.375rem; padding: 0 0.625rem; border: 1px solid rgba(var(--amber-rgb), 0.7); border-radius: 999px; background: rgba(var(--amber-rgb), 0.12); color: var(--amber); font: 600 0.75rem/1 var(--font-sans); letter-spacing: 0.02em; cursor: pointer; -webkit-app-region: no-drag; animation: id-in 200ms ease-out; }
+#top .sx-chip.full { border-color: rgba(var(--red-rgb), 0.75); background: rgba(var(--red-rgb), 0.14); color: var(--red); }
+#top .sx-chip.ok { border-color: rgba(var(--green-rgb), 0.6); background: rgba(var(--green-rgb), 0.1); color: var(--green); }
+#top .sx-chip:hover { filter: brightness(1.2); }
+#top .sx-chip:focus-visible { outline: 2px solid var(--accent-soft); outline-offset: 2px; }
+.sx-body { display: grid; gap: 12px; max-height: min(64vh, 560px); overflow: auto; }
+.sx-item { padding: 12px 14px; border: 1px solid rgba(var(--amber-rgb), 0.35); background: rgba(0, 0, 0, 0.3); }
+.sx-item.full { border-color: rgba(var(--red-rgb), 0.45); }
+.sx-item.ok { border-color: rgba(var(--green-rgb), 0.4); }
+.sx-item h3 { margin: 0 0 6px; color: var(--amber); font: 600 13px/1.3 var(--font); letter-spacing: 0.04em; text-transform: uppercase; }
+.sx-item.full h3 { color: var(--red); }
+.sx-item.ok h3 { color: var(--green); }
+.sx-what { margin: 0 0 10px; color: var(--hi); line-height: 1.5; }
+.sx-item dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 10px; }
+.sx-item dt { color: var(--dim); }
+.sx-item dd { margin: 0; color: var(--hi); overflow-wrap: anywhere; }
+.sx-field textarea { height: 96px; }
+.sx-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; }
+.sx-say.full { color: var(--amber); }
+.sx-send { flex: none; height: 24px; padding: 0 10px; border: 1px solid var(--green); background: transparent; color: var(--green); font: inherit; cursor: pointer; }
+.sx-send:hover { background: var(--green); color: var(--ink); box-shadow: 0 0 12px rgba(var(--green-rgb), 0.45); }
+.sx-send:disabled { opacity: 0.4; cursor: default; }
+.sx-send:disabled:hover { background: transparent; color: var(--green); box-shadow: none; }
+.sx-ap { margin: 4px 0 0; }
+.sx-ap.wait { color: var(--amber); }
+.sx-ap.bad { color: var(--red); }
+.sx-ap.ok { color: var(--green); line-height: 1.5; }
+.sx-reply { margin: 8px 0 0; padding: 6px 10px; border-left: 2px solid rgba(var(--glow), 0.5); color: var(--hi); white-space: pre-wrap; }
+.sx-none { margin: 0; color: var(--dim); }
 .fbk .pk-foot .fbk-status.bad { color: var(--red); }
 
 /* ===== the activity bar's views (git.js, cloud.js): the leaderboard and the themes, where the dashboard's middle is ===== */

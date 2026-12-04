@@ -17,10 +17,15 @@ window.Cloud = (() => {
     too_many: "That's a lot of feedback for now, please try again a bit later.",
     rate_limited: "That's a lot of feedback for now, please try again a bit later.",
   };
+  // "December 11, 2026 at 3:20 PM", or '' for no date.
+  const longDate = (iso) => {
+    const t = iso ? new Date(iso) : null;
+    return t && !isNaN(t) ? t.toLocaleString('en-US', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  };
   const errorText = (code, until) => {
     if (code === 'feedback_banned') {
-      const t = until ? new Date(until) : null;
-      return t && !isNaN(t) ? `You can't send feedback until ${t.toLocaleString('en-US', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : "You can't send feedback anymore.";
+      const t = longDate(until);
+      return t ? `You can't send feedback until ${t}.` : "You can't send feedback anymore.";
     }
     return ERRORS[code] || `didn't work (${code})`;
   };
@@ -45,11 +50,19 @@ window.Cloud = (() => {
   const FR_NDG = '<svg class="ndg-g" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.6h6a1.6 1.6 0 0 1 1.6 1.6v4.2A1.6 1.6 0 0 1 11 11H8.2L6 12.8V11H5a1.6 1.6 0 0 1-1.6-1.6V5.2A1.6 1.6 0 0 1 5 3.6z"/><path d="M1.6 5.8c-.6 1-.6 2.6 0 3.6M14.4 5.8c.6 1 .6 2.6 0 3.6"/></svg>';
 
   let S = null; // latest state
-  let modal = null; // 'first' | 'menu' | 'update' | 'feedback'
+  let modal = null; // 'first' | 'menu' | 'update' | 'feedback' | 'sanctions'
   let shownError = null;
   let shownNameError = null;
   let waitFor = null; // { test, then, until }: runs once a state shows the name just sent
   let feedbackDraft = ''; // the feedback window's text, kept until it's sent
+  // Restrictions (the API's sanctions.ts): v1/me/sanctions, asked once signed in, every 15 minutes, when the heartbeat's
+  // `suspended` changes and after an appeal. { id, scope: social | feedback | full, state: active | lifted, notice, ends_at,
+  // appeal, appeals_left }; 'lifted' ones are those an accepted appeal lifted lately.
+  let sx = [];
+  let sxAt = 0;
+  let sxSuspended = false;
+  let sxOpened = false; // the window opened by itself once this launch, for a suspension
+  const sxDrafts = {}; // an appeal's text by sanction id, kept until it's sent
 
   const root = document.createElement('div');
   root.id = 'cloudui';
@@ -128,8 +141,12 @@ window.Cloud = (() => {
       renderActivity();
     }
     else if (shown === 'friends') meCard();
-    // Friends and messages need a signed-in Mac, with its name.
-    if (s.registered && s.hackerName && s.reachable && !Social.state()) Social.load();
+    // Friends and messages need a signed-in Mac, with its name (a suspended account gets none of them).
+    if (s.registered && s.hackerName && s.reachable && !s.suspended && !Social.state()) Social.load();
+    if (s.registered && s.hackerName && s.reachable && (!!s.suspended !== sxSuspended || Date.now() - sxAt > 15 * 60e3)) {
+      sxSuspended = !!s.suspended;
+      loadSanctions();
+    }
     badges();
   }
 
@@ -176,6 +193,7 @@ window.Cloud = (() => {
     if (x) bar.firstChild.style.width = `${Xp.pct(x).toFixed(1)}%`;
     paintStatus();
     ensureOrb();
+    paintSanctions();
   }
 
   // Your status, cut into the picture's corner (the same classes the dot has everywhere: p-online, p-idle, p-dnd,
@@ -860,6 +878,7 @@ window.Cloud = (() => {
       const r = await Social.feedback(text);
       if (r.error) {
         send.disabled = false;
+        if (r.error === 'feedback_banned') loadSanctions();
         return say('bad', errorText(r.error, r.until));
       }
       feedbackDraft = '';
@@ -878,6 +897,172 @@ window.Cloud = (() => {
       if (e.target === root) close();
     };
     setTimeout(() => box.focus(), 60);
+  }
+
+  // ---------- restrictions and appeals ----------
+  // A shield: the restriction window's title.
+  const SHIELD = '<svg viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6z"/><path d="M12 8v5"/><circle cx="12" cy="16.2" r="0.6"/></svg>';
+  const SX_WHAT = {
+    full: ['Account suspended', `Your account can't use Orbiterm's online features: the leaderboard, friends, messages, feedback and sync. The terminal and everything on this ${MACHINE} keep working.`],
+    social: ['Social features restricted', "Others don't see you online, and your messages and friend requests don't reach anyone."],
+    feedback: ['Feedback restricted', "You can't send feedback."],
+  };
+  const SX_REASON = 'Unusual activity was found on this account.';
+  const SX_ERRORS = {
+    appeal_open: 'Your appeal is already waiting for a reply.',
+    appeal_limit: 'This restriction was already appealed.',
+    not_found: 'This restriction has ended.',
+    empty: 'Write what happened first.',
+  };
+  const SX_MAX = 2000;
+  const SX_SEEN = 'sanctionsSeen'; // the lifted ones already shown, by id
+  const sxSeen = () => {
+    try {
+      return JSON.parse(localStorage.getItem(SX_SEEN) || '[]');
+    } catch {
+      return [];
+    }
+  };
+  const sxFresh = () => sx.filter((s) => s.state === 'lifted' && !sxSeen().includes(s.id));
+  const sxActive = () => sx.filter((s) => s.state === 'active');
+
+  async function loadSanctions() {
+    sxAt = Date.now();
+    const r = await call('social', { method: 'GET', path: 'v1/me/sanctions' }).catch(() => null);
+    if (!r || !Array.isArray(r.sanctions)) return;
+    sx = r.sanctions;
+    if (modal === 'sanctions') {
+      renderSanctions();
+      sxMarkSeen(); // an answer that comes in while the window is open is seen there
+      return;
+    }
+    paintSanctions();
+    // A suspension opens the window by itself, once a launch: nothing online works and this says why.
+    if (!sxOpened && !modal && sxActive().some((s) => s.scope === 'full')) {
+      sxOpened = true;
+      openSanctions();
+    }
+  }
+
+  // The chip after your name: red while suspended, amber while restricted, green for an accepted appeal not yet seen.
+  function paintSanctions() {
+    let chip = brand.querySelector('.sx-chip');
+    const active = sxActive(), fresh = sxFresh();
+    if (!$id('.id-me') || (!active.length && !fresh.length)) return chip?.remove();
+    if (!chip) {
+      brand.insertAdjacentHTML('beforeend', '<button class="sx-chip" type="button" aria-haspopup="dialog"></button>');
+      chip = brand.querySelector('.sx-chip');
+    }
+    const full = active.some((s) => s.scope === 'full');
+    const cls = full ? 'full' : active.length ? 'on' : 'ok';
+    const word = full ? 'suspended' : active.length ? 'restricted' : 'appeal accepted';
+    if (chip.dataset.k === cls) return;
+    chip.dataset.k = cls;
+    chip.className = `sx-chip ${cls}`;
+    chip.textContent = word;
+    chip.title = active.length ? 'Your account is restricted · details and appeal' : 'Your appeal was accepted';
+  }
+
+  function openSanctions() {
+    if (modal) return;
+    modal = 'sanctions';
+    tellModal(true);
+    root.className = 'on';
+    renderSanctions(true);
+    root.onmousedown = (e) => {
+      if (e.target === root) close();
+    };
+    sxMarkSeen();
+    // The answer may have come since the last load (every 15 min): ask again; it repaints the open window.
+    if (Date.now() - sxAt > 60_000) loadSanctions();
+  }
+
+  // What the window shows of an accepted appeal counts as seen: the chip goes.
+  function sxMarkSeen() {
+    const ids = [...new Set([...sxSeen(), ...sxFresh().map((s) => s.id)])].slice(-50);
+    try {
+      localStorage.setItem(SX_SEEN, JSON.stringify(ids));
+    } catch {}
+    paintSanctions();
+  }
+
+  function renderSanctions(first) {
+    // Rebuilt after an appeal or a new answer from the API: keep what's typed.
+    root.querySelectorAll('.sx-in').forEach((t) => (sxDrafts[t.dataset.id] = t.value));
+    const list = sx.filter((s) => s.state === 'active' || s.appeal?.state === 'accepted');
+    const item = (s) => {
+      const [title, what] = SX_WHAT[s.scope] || ['Account restricted', ''];
+      const a = s.appeal;
+      if (s.state === 'lifted') {
+        return `<section class="sx-item ok"><h3>${esc(title)} · lifted</h3>
+          <p class="sx-ap ok">Your appeal was accepted${a.decided_at ? ` on ${esc(longDate(a.decided_at))}` : ''}. The restriction was lifted and anything it took was given back.</p>
+          ${a.reply ? `<blockquote class="sx-reply">${esc(a.reply)}</blockquote>` : ''}</section>`;
+      }
+      const until = s.ends_at ? `until ${esc(longDate(s.ends_at))}` : 'with no end date';
+      let ap = '';
+      if (a && a.state === 'open') ap = `<p class="sx-ap wait">Appeal sent on ${esc(longDate(a.created_at))} · waiting for a reply</p>`;
+      else if (a && a.state === 'rejected') ap = `<p class="sx-ap bad">Appeal rejected${a.decided_at ? ` on ${esc(longDate(a.decided_at))}` : ''}</p>${a.reply ? `<blockquote class="sx-reply">${esc(a.reply)}</blockquote>` : ''}`;
+      else if (s.appeals_left > 0) {
+        ap = `<label class="hk-field fbk-field sx-field"><textarea class="sx-in" data-id="${esc(s.id)}" maxlength="${SX_MAX}" placeholder="Think this is a mistake? Tell us what happened.&#10;You can appeal once. A person reads every appeal."></textarea></label>
+          <div class="sx-row"><span class="hk-status sx-say" data-id="${esc(s.id)}"></span><button class="sx-send" type="button" data-id="${esc(s.id)}" disabled>send appeal</button></div>`;
+      }
+      return `<section class="sx-item ${s.scope === 'full' ? 'full' : ''}"><h3>${esc(title)}</h3>
+        <p class="sx-what">${esc(what)}</p>
+        <dl><dt>Ends</dt><dd>${until}</dd><dt>Reason</dt><dd>${esc(s.notice || SX_REASON)}</dd></dl>${ap}</section>`;
+    };
+    const body = list.length ? list.map(item).join('') : '<p class="sx-none">Your account has no restrictions.</p>';
+    if (first) {
+      root.innerHTML = `
+        <div class="pk hk fbk sx crt-on" role="dialog" aria-modal="true" aria-label="Account restrictions">
+          <div class="pk-border"></div>
+          <div class="pk-title"><span class="lights"><i class="l-close" title="Close"></i><i class="l-min"></i><i class="l-max"></i></span>${SHIELD}<b>ACCOUNT</b></div>
+          <div class="hk-body sx-body"></div>
+          <div class="pk-foot"><span class="pk-sel hk-status"></span><button class="pk-ok sx-ok">ok</button></div>
+        </div>`;
+      root.querySelector('.l-close').onclick = close;
+      root.querySelector('.sx-ok').onclick = close;
+    }
+    const box = root.querySelector('.sx-body');
+    if (!box) return;
+    box.innerHTML = body;
+    box.querySelectorAll('.sx-in').forEach((t) => {
+      const id = t.dataset.id;
+      const send = box.querySelector(`.sx-send[data-id="${id}"]`), say = box.querySelector(`.sx-say[data-id="${id}"]`);
+      const update = () => {
+        sxDrafts[id] = t.value;
+        send.disabled = !t.value.trim();
+        say.className = `hk-status sx-say${t.value.length >= SX_MAX ? ' full' : ''}`;
+        say.textContent = t.value.length > SX_MAX - 300 ? `${t.value.length} / ${SX_MAX}` : '';
+      };
+      t.value = sxDrafts[id] || '';
+      update();
+      t.addEventListener('input', update);
+      const submit = async () => {
+        const text = t.value.trim();
+        if (!text || send.disabled) return;
+        send.disabled = true;
+        say.className = 'hk-status sx-say wait';
+        say.textContent = 'sending';
+        const r = await call('social', { method: 'POST', path: 'v1/appeals', body: { sanction_id: id, text } }).catch(() => ({ error: 'offline' }));
+        if (r.error) {
+          send.disabled = false;
+          say.className = 'hk-status sx-say bad';
+          say.textContent = SX_ERRORS[r.error] || errorText(r.error);
+          return;
+        }
+        delete sxDrafts[id];
+        toast('appeal sent · a person will read it');
+        await loadSanctions();
+      };
+      send.onclick = submit;
+      t.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          submit();
+        }
+      });
+    });
+    if (first) setTimeout(() => (box.querySelector('.sx-in') || root.querySelector('.sx-ok'))?.focus(), 60);
   }
 
   const REQUEST_ERRORS = {
@@ -3431,6 +3616,7 @@ window.Cloud = (() => {
   // status, profile, settings, sign in or out), under the card; the badge and the logo open your profile.
   brand.addEventListener('click', (e) => {
     if (e.target.closest('.orb-chip')) return orbPop();
+    if (e.target.closest('.sx-chip')) return openSanctions();
     const me = e.target.closest('.id-me');
     // (from the keys, e.detail 0: the menu takes the focus, as a menu button's does)
     if (me) return window.Account?.menu ? Account.menu(me, e.detail === 0) : openProfile();
@@ -3452,7 +3638,7 @@ window.Cloud = (() => {
       if (!S.updating) close();
       return;
     }
-    if (modal === 'feedback') return close();
+    if (modal === 'feedback' || modal === 'sanctions') return close();
     if (modal === 'whatsnew' || modal === 'tips') return closeWhatsNew();
     if (modal !== 'menu') return;
     // Esc closes what's on top first: the confirmation, a small menu, then the main menu.
@@ -3500,5 +3686,5 @@ window.Cloud = (() => {
     // Opened for a purpose (the account menu's Settings…, a badge's sign in, the shortcut list's "Change shortcuts…"):
     // that category, Account unless another is named, whatever was open last time. The gear and the app menu open the last one.
     openMenu(pane);
-  }, openProfile, openPerson, openFriend, openUpdate, openFeedback, openWhatsNew, openTips, showView, current: () => shown, renderPower, renderCleanup, renderDiscord, close, copyHandle, statusMenu, keyFind, paintMe: () => S && renderId(S) };
+  }, openProfile, openPerson, openFriend, openUpdate, openFeedback, openSanctions, openWhatsNew, openTips, showView, current: () => shown, renderPower, renderCleanup, renderDiscord, close, copyHandle, statusMenu, keyFind, paintMe: () => S && renderId(S) };
 })();
