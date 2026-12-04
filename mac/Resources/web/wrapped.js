@@ -596,8 +596,8 @@ window.Wrapped = (() => {
             } else txt(ctx, name, 210, yOf(i) + 14, { size: 46, weight: 750, color: C.ink, alpha: reached ? 1 : 0.3 });
           });
           ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(lx, yOf(climb), 26 + S.level * 10, 0, Math.PI * 2); ctx.fill();
-          kin(ctx, `Şimdi ${D.rank}.`, 80, 1290, t, 3.6, { size: 120, weight: 900, color: C.ink });
-          kin(ctx, `${D.badges.length} rozet topladın.`, 80, 1400, t, 4.6, { size: 54, weight: 750, color: C.ink });
+          kin(ctx, D.rank !== 'Academy Student' ? `Şimdi ${D.rank}.` : `Seviye ${D.level}.`, 80, 1290, t, 3.6, { size: 120, weight: 900, color: C.ink });
+          kin(ctx, D.badges.length ? `${D.badges.length} rozet topladın.` : 'İlk rozetin seni bekliyor.', 80, 1400, t, 4.6, { size: 54, weight: 750, color: C.ink });
           let x = 80, y = 1470;
           D.badges.forEach((b, i) => {
             const label = b.name + (b.tier > 1 ? ' ' + ROMAN[b.tier] : ''), w = measure(ctx, label, 28, 700) + 48;
@@ -656,7 +656,7 @@ window.Wrapped = (() => {
         rows: [['EN ÇOK VURDUĞUM', A.topTarget, C.rose], ['BAŞ DÜŞMANIM', A.nemesis, C.ice]].filter((r) => r[1]),
       },
       { bg: personaBg, fg: C.ink, accent: C.ink, deco: 'icon', kicker: 'ÇALIŞMA KİŞİLİĞİM', big: D.persona.name, bigSize: 170, unit: D.persona.line, sub: D.persona.detail },
-      { bg: C.lime, fg: C.ink, accent: C.ink, deco: 'ladder', kicker: 'RÜTBEM', big: D.rank, bigSize: 260, unit: `Seviye ${D.level} · ${D.badges.length} rozet`, sub: 'Academy Student olarak başladım.' },
+      { bg: C.lime, fg: C.ink, accent: C.ink, deco: 'ladder', kicker: 'RÜTBEM', big: D.rank, bigSize: 260, unit: `Seviye ${D.level} · ${D.badges.length} rozet`, sub: D.rank !== 'Academy Student' ? 'Academy Student olarak başladım.' : 'Yolun daha başındayım.' },
       null, // the summary card is already a share card
     ];
     cards.forEach((c, i) => (c.poster = posters[i]));
