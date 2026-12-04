@@ -53,6 +53,18 @@ window.Roadmap = (() => {
   let working = false; // a request of the sheet is on its way
   let ghTimer = 0;
   let stopFire = () => {};
+  // Updates on a task (the person building it posts how it goes; the sheet shows them, newest first).
+  let UP = { id: 0, list: null, state: 'loading' }; // the open sheet's updates
+  let upSeq = 0; // the newest request for them: an older answer that comes in after it is dropped
+  // task id -> { text, status }: a half-typed update outlives a redraw, a closed sheet, a poll and a reload (⌘R), as
+  // the "Done when" ticks do.
+  const drafts = {};
+  let posting = false;
+  let sureDel = 0; // the update whose "Delete" was tapped once
+  let deleting = 0; // the update on its way out
+  let focusCompose = false; // the next sheet that opens puts the cursor in the composer
+  let paintedSel = 0;
+  let agoSeen = ''; // the "2h ago"s on screen, so a poll that brings nothing new still moves them on
 
   const need = () => (R ? Math.min(R.votes, R.ballot.length) : 0);
   const used = () => (R ? R.ballot.filter((i) => i.mine).length : 0);
@@ -271,7 +283,7 @@ window.Roadmap = (() => {
 
   // ---------- Build: the board ----------
   // Where a task's code lives: "Open the code" and the pull request links.
-  const REPO = 'https://github.com/atalaykarahan/orbiterm';
+  const REPO = 'https://github.com/orbiterm/orbiterm';
   const ICON = {
     check: '<svg class="bld-i" viewBox="0 0 16 16"><path d="M3.2 8.5 6.5 11.6 12.8 4.8"/></svg>',
     x: '<svg class="bld-i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
@@ -288,6 +300,29 @@ window.Roadmap = (() => {
     build: '<svg class="bld-st" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3.5a4.5 4.5 0 0 1 0 9z" fill="currentColor"/></svg>',
     review: '<svg class="bld-st" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 3.5a4.5 4.5 0 1 1-4.5 4.5H8z" fill="currentColor"/></svg>',
     shipped: '<svg class="bld-st" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M5 8.3 7.1 10.4 11 5.9" fill="none" style="stroke: rgb(var(--panel-rgb))" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+  // Health of a task, as Linear's project updates: a shape and a word each, so the colour never carries it alone.
+  const HP = {
+    on_track: { word: 'Going well', icon: '<svg class="bld-hi" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.2 8.4 7.2 10.4 10.9 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+    at_risk: { word: 'Slower than planned', icon: '<svg class="bld-hi" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 14.2 13H1.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.3v3.2M8 11.2v.01" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>' },
+    off_track: { word: 'Stuck', icon: '<svg class="bld-hi" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="3" fill="currentColor"/><path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" fill="none" style="stroke: rgb(var(--panel-rgb))" stroke-width="1.6" stroke-linecap="round"/></svg>' },
+  };
+  // Only the three known statuses ever reach the page (as a word, an icon, an attribute).
+  const hk = (k) => (Object.keys(HP).includes(k) ? k : 'on_track');
+  const hp = (k) => HP[hk(k)];
+  const ago = (iso) => {
+    const t = new Date(iso);
+    const m = Math.round((Date.now() - +t) / 60000);
+    if (Number.isNaN(m)) return '';
+    if (m < 1) return 'just now';
+    if (m < 60) return `${m}m ago`;
+    if (m < 1440) return `${Math.floor(m / 60)}h ago`;
+    if (m < 14400) return `${Math.floor(m / 1440)}d ago`;
+    return day(iso);
+  };
+  const full = (iso) => {
+    const d = new Date(iso);
+    return Number.isNaN(+d) ? '' : d.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   };
   const STW = { open: 'Open', build: 'Building', review: 'In review', shipped: 'Shipped' };
   const SIZE = ['', 'Small', 'Medium', 'Large'];
@@ -324,11 +359,24 @@ window.Roadmap = (() => {
         B = r;
         track();
         if (shown) render();
+        agoSeen = agoNow();
+        // A new update on the task whose sheet is open (someone else's, or from another window), or the task just
+        // moved into Building under an open sheet.
+        const open = shown && sel && find(sel);
+        if (open && (B.building.includes(open) || B.review.includes(open))) loadUpdates(sel, true);
+        return;
+      }
+      // Nothing new, but "2m ago" has become "3m ago": the times are drawn again.
+      if (shown && agoNow() !== agoSeen) {
+        agoSeen = agoNow();
+        render();
+        paintUpdates();
         return;
       }
     }
     if (shown && (was !== buildFailed || buildGone)) render();
   }
+  const agoNow = () => [...(B ? [...B.building, ...B.review] : []).map((i) => i.lastUpdate?.at), ...(UP.list || []).map((u) => u.at)].map((a) => (a ? ago(a) : '')).join('|');
 
   // Your task is remembered while you have one; when it turns up merged, its reward shows once.
   function track() {
@@ -346,6 +394,15 @@ window.Roadmap = (() => {
     store('build.rewarded', [...stored('build.rewarded', '').split(',').filter(Boolean), String(id)].slice(-50).join(','));
     if (Number(stored('build.task', '0')) === id) store('build.task', '0');
     paintLayer();
+  }
+
+  // One quiet line on a card: when it was last updated, or the word if it's slower than planned or stuck.
+  function upLine(it) {
+    const u = it.lastUpdate;
+    if (!u) return '';
+    const k = hk(u.status);
+    const warn = k !== 'on_track';
+    return `<span class="bld-up${warn ? ' warn' : ''}" data-h="${k}">${warn ? `${HP[k].icon}${HP[k].word} · ` : 'Updated '}${esc(ago(u.at))}</span>`;
   }
 
   // One card: the title, a line of facts, and the person slot every card has.
@@ -373,7 +430,7 @@ window.Roadmap = (() => {
     }
     return (
       `<button type="button" class="bld-card${you ? ' you' : ''}${kind === 'open' && it.locked ? ' locked' : ''}" data-sel="${it.id}">` +
-      `<span class="bld-t">${esc(it.title)}</span><span class="bld-m">${m}</span><span class="bld-who">${who}</span></button>`
+      `<span class="bld-t">${esc(it.title)}</span><span class="bld-m">${m}</span>${kind === 'build' || kind === 'review' ? upLine(it) : ''}<span class="bld-who">${who}</span></button>`
     );
   }
 
@@ -395,7 +452,7 @@ window.Roadmap = (() => {
       `<div><p class="bld-lbl">Your task · TASK-${it.id}</p><h2><button type="button" data-sel="${it.id}">${esc(it.title)}</button></h2>` +
       (late ? '' : `<p class="bld-when">Open a pull request by <b>${esc(day(t.dueAt))}</b>, ${plural(left, 'day', 'days')} left.</p>`) +
       '</div>' +
-      `<div class="bld-acts"><button class="bld-btn" type="button" data-act="copy" data-text="TASK-${it.id}" title="Paste it in your pull request title">${ICON.copy}Copy <span class="bld-code">TASK-${it.id}</span></button>` +
+      `<div class="bld-acts"><button class="bld-btn" type="button" data-act="compose">Post an update</button><button class="bld-btn" type="button" data-act="copy" data-text="TASK-${it.id}" title="Paste it in your pull request title">${ICON.copy}Copy <span class="bld-code">TASK-${it.id}</span></button>` +
       `<a class="bld-btn${late ? '' : ' primary'}" href="${REPO}" target="_blank" rel="noopener noreferrer">${ICON.gh}Open the code</a></div>` +
       (late
         ? `<div class="bld-nudge"><span><b>${plural(left, 'day', 'days')} left</b> to open a pull request.${t.extended ? '' : ' Need more time? You can add 7 days, once.'}</span><div>` +
@@ -420,7 +477,7 @@ window.Roadmap = (() => {
     return (
       '<div class="bld-wrap">' +
       '<div class="vb-head"><div><h1>Build Orbiterm with us</h1><p>You vote for what comes next. People like you build it. It ships with their name on it.</p></div>' +
-      `${peopleHTML()}</div>` +
+      `<div class="vb-side">${peopleHTML()}<a class="vb-code" href="${REPO}" target="_blank" rel="noopener noreferrer">${ICON.gh}Code on GitHub</a></div></div>` +
       (mineItem ? mineHTML(mineItem) : '') +
       '<div class="bld-board">' +
       voteColHTML() +
@@ -471,10 +528,11 @@ window.Roadmap = (() => {
     return { inner, foot };
   }
 
-  function mineSheet(it) {
+  function mineSheet(it, ups) {
     const t = B.me.task || {};
     const on = ticked(it.id);
     const inner =
+      ups +
       (it.done?.length ? `<h4>Done when</h4><ul class="bld-group">${it.done.map((d, k) => `<li><label><input type="checkbox" data-tick="${k}"${on.includes(k) ? ' checked' : ''}><i class="box"></i><span>${esc(d)}</span></label></li>`).join('')}</ul>` : '') +
       (it.start ? `<h4>Start here</h4><pre class="bld-paths">${esc(it.start)}</pre>` : '') +
       `<h4>How to send it</h4><ol class="bld-how"><li>Fork the repo and make a branch: <code>task-${it.id}</code></li><li>Build it and run the app to see it work.</li><li>Open a pull request with this title. A draft is fine.</li></ol>` +
@@ -484,7 +542,7 @@ window.Roadmap = (() => {
     return { inner, foot };
   }
 
-  function otherSheet(it, kind) {
+  function otherSheet(it, kind, ups = '') {
     const nm = whoName(it);
     if (it.team) {
       return {
@@ -506,6 +564,7 @@ window.Roadmap = (() => {
     const merged = it.by?.merges;
     const inner =
       `<div class="bld-person">${av(nm, 36)}<div><b>${esc(it.by ? handle(it.by) : 'Someone')}</b><small>${merged ? `${plural(merged, 'task', 'tasks')} merged before` : 'First task'}</small></div></div>` +
+      ups +
       `<h4>Progress</h4><ol class="bld-group">${['Picked', 'Building', 'In review', 'Shipped']
         .map((w, k) => `<li class="step ${k < at ? 'done' : k === at ? 'now' : ''}"><i>${k < at ? ICON.check : ''}</i>${w}<small>${k <= at ? esc(note[k]) : ''}</small></li>`)
         .join('')}</ol>` +
@@ -517,6 +576,207 @@ window.Roadmap = (() => {
     };
   }
 
+  // ---------- updates: the person building posts how it goes (the API's build.ts, build_updates) ----------
+  // The sheet's HTML holds only the frame of this (the composer, an empty list): the list and the draft are put in after
+  // it's drawn, so a redraw of the sheet never costs a half-typed update.
+  const MAX = 1000;
+  const SEG = ['on_track', 'at_risk', 'off_track'];
+  const draftKey = (id) => `build.draft.${id}`;
+  function draftOf(id) {
+    if (!drafts[id]) {
+      let d = null;
+      try {
+        d = JSON.parse(stored(draftKey(id), 'null'));
+      } catch {}
+      drafts[id] = { text: typeof d?.text === 'string' ? d.text.slice(0, MAX) : '', status: hk(d?.status) };
+    }
+    return drafts[id];
+  }
+  function saveDraft(id) {
+    const d = drafts[id];
+    if (d && (d.text || d.status !== 'on_track')) return store(draftKey(id), JSON.stringify(d));
+    try {
+      localStorage.removeItem(draftKey(id));
+    } catch {}
+  }
+
+  function updatesHTML(it) {
+    const mine = !!it.mine;
+    const seg = SEG.map((k) => `<button type="button" class="bld-segb" role="radio" aria-checked="false" data-ust="${k}" data-h="${k}">${hp(k).icon}${hp(k).word}</button>`).join('');
+    return (
+      '<h4 id="bld-ups-h">Updates</h4>' +
+      (mine
+        ? `<div class="bld-compose"><textarea class="bld-ta" maxlength="${MAX}" rows="3" placeholder="What did you get done? What's next?" aria-label="Your update" aria-describedby="bld-count"></textarea>` +
+          `<div class="bld-seg" role="radiogroup" aria-label="How is it going?">${seg}</div>` +
+          '<div class="bld-comp-row"><span class="bld-count" id="bld-count"></span><button class="bld-btn primary" type="button" data-act="post-update">Post update</button></div></div>'
+        : '') +
+      // The list isn't live (a poll draws it again, and it would be read out in full each time): what happens is said
+      // once, in the line under it, inside the dialog (VoiceOver reads nothing outside an aria-modal one, the toast included).
+      '<div class="bld-ups-list" role="region" aria-labelledby="bld-ups-h"></div><p class="bld-sr" role="status" aria-live="polite"></p>'
+    );
+  }
+
+  // For a screen reader: a word on what just happened (posted, deleted, couldn't), said once.
+  function announce(msg) {
+    const s = el?.querySelector('.bld-sheet .bld-sr');
+    if (!s) return;
+    s.textContent = '';
+    setTimeout(() => s.isConnected && (s.textContent = msg), 60);
+  }
+
+  function upItem(u) {
+    const id = Number(u.id);
+    const k = hk(u.status);
+    const del = u.mine
+      ? `<button type="button" class="bld-udel${sureDel === id ? ' sure' : ''}" data-act="del-update" data-uid="${id}"${deleting === id ? ' aria-disabled="true"' : ''}>${deleting === id ? 'Deleting…' : sureDel === id ? 'Tap again to delete' : 'Delete'}</button>`
+      : '';
+    return (
+      `<li class="bld-upd" data-uid="${id}"><div class="bld-upd-h"><span class="bld-hp" data-h="${k}">${HP[k].icon}${HP[k].word}</span>` +
+      `<b>${esc(u.by ? handle(u.by) : 'Someone')}</b><time title="${esc(full(u.at))}" datetime="${esc(u.at)}">${esc(ago(u.at))}</time>${del}</div>` +
+      `<p>${esc(u.body)}</p></li>`
+    );
+  }
+
+  // The list alone: its own redraw, with the delete button's focus kept (and, if that button is gone, the focus stays
+  // in the sheet rather than falling out of the dialog).
+  function paintUpdates() {
+    const box = el?.querySelector('.bld-ups-list');
+    if (!box) return;
+    const f = document.activeElement;
+    const had = !!f && box.contains(f);
+    const keep = had ? f.dataset?.uid : null;
+    if (UP.id !== sel || UP.state === 'loading') box.innerHTML = '<p class="bld-ups-empty">Loading updates…</p>';
+    else if (UP.state === 'failed') box.innerHTML = '<p class="bld-ups-empty">Couldn\'t load the updates. <button type="button" class="bld-udel" data-act="ups-retry">Try again</button></p>';
+    else if (!UP.list.length) box.innerHTML = '<p class="bld-ups-empty">No updates yet.</p>';
+    else box.innerHTML = `<ol class="bld-ups">${UP.list.map(upItem).join('')}</ol>`;
+    if (keep) box.querySelector(`[data-uid="${CSS.escape(keep)}"][data-act]`)?.focus({ preventScroll: true });
+    if (had && !box.contains(document.activeElement)) el.querySelector('.bld-sheet')?.focus({ preventScroll: true });
+  }
+
+  // `quiet`: the list on screen stays while the new one comes (a poll, a sheet opened again); without one yet, it loads.
+  async function loadUpdates(id, quiet) {
+    if (!quiet || UP.id !== id || !UP.list) UP = { id, list: null, state: 'loading' };
+    paintUpdates();
+    const n = ++upSeq;
+    const r = await api('GET', `v1/build/${id}/updates`);
+    // Another sheet, a closed one, or a newer request (a sheet closed and opened again, a post): this answer is old.
+    if (n !== upSeq || sel !== id) return;
+    if (!r || r.error || !Array.isArray(r.updates)) {
+      if (!UP.list) UP = { id, list: null, state: 'failed' };
+    } else UP = { id, list: r.updates, state: 'ok' };
+    paintUpdates();
+  }
+
+  // The composer's draft goes back in after a draw: the text, the status, the counter and, if it had the cursor, the cursor.
+  function paintComposer(focus, caret) {
+    const c = el?.querySelector('.bld-compose');
+    if (!c) return;
+    const d = draftOf(sel);
+    const ta = c.querySelector('.bld-ta');
+    if (ta.value !== d.text) ta.value = d.text;
+    // While it posts the text can't change: what was sent is what gets cleared.
+    ta.readOnly = posting;
+    c.querySelectorAll('[data-ust]').forEach((b) => {
+      const on = b.dataset.ust === d.status;
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+    const n = d.text.length;
+    c.querySelector('.bld-count').textContent = n >= MAX - 100 ? `${n}/${MAX}` : '';
+    c.querySelector('.bld-count').classList.toggle('full', n >= MAX);
+    const b = c.querySelector('[data-act=post-update]');
+    b.disabled = posting || !d.text.trim();
+    b.textContent = posting ? 'Posting…' : 'Post update';
+    if (focus) {
+      ta.focus({ preventScroll: !focusCompose });
+      if (caret) ta.setSelectionRange(caret[0], caret[1], caret[2]);
+      else ta.setSelectionRange(ta.value.length, ta.value.length);
+    }
+  }
+
+  const UP_ERR = {
+    too_many: 'You can post 5 updates a day on a task',
+    not_builder: 'Only the person building this can post updates',
+    merged: 'This task is already merged',
+    not_found: "This task isn't there anymore",
+    offline: "You're offline · try again",
+  };
+  const upErr = (r, fail) => {
+    if (r?.error !== 'feedback_banned') return UP_ERR[r?.error] || fail;
+    const until = r.until && day(r.until);
+    return until ? `You can't post updates until ${until}` : "You can't post updates right now";
+  };
+
+  async function postUpdate() {
+    const id = sel;
+    if (!id || posting) return;
+    const d = draftOf(id);
+    const text = d.text.trim();
+    if (!text) return;
+    posting = true;
+    paintComposer(false);
+    const r = await api('POST', `v1/build/${id}/updates`, { status: d.status, body: text });
+    posting = false;
+    if (!r || r.error || !r.update) {
+      const msg = upErr(r, "Couldn't post your update · try again");
+      say(msg);
+      if (sel === id) announce(msg);
+      return paintComposer(false);
+    }
+    drafts[id] = { text: '', status: 'on_track' };
+    saveDraft(id);
+    const it = find(id);
+    if (it) {
+      it.lastUpdate = { status: r.update.status, body: r.update.body, at: r.update.at };
+      it.updates = (it.updates || 0) + 1;
+    }
+    if (UP.id === id && UP.list) UP = { id, list: [r.update, ...UP.list.filter((x) => x.id !== r.update.id)], state: 'ok' };
+    say('Update posted');
+    if (sel === id) {
+      // From the button (now off, as the field is empty): the cursor goes back to the field, for the next one.
+      const f = document.activeElement;
+      paintUpdates();
+      paintComposer(!f || f === document.body || f.dataset?.act === 'post-update');
+      announce('Update posted');
+      // A list asked for before the post may come back without it: the server's list again.
+      loadUpdates(id, true);
+    }
+    if (shown) render();
+  }
+
+  async function deleteUpdate(uid) {
+    if (!uid || deleting) return;
+    if (sureDel !== uid) {
+      sureDel = uid;
+      paintUpdates();
+      clearTimeout(deleteUpdate.t);
+      deleteUpdate.t = setTimeout(() => {
+        sureDel = 0;
+        paintUpdates();
+      }, 3500);
+      return;
+    }
+    clearTimeout(deleteUpdate.t);
+    sureDel = 0;
+    deleting = uid;
+    paintUpdates();
+    const id = sel;
+    const r = await api('DELETE', `v1/build/${id}/updates/${uid}`);
+    deleting = 0;
+    // not_found: it was gone already (deleted from another window), which is what was asked.
+    if (!r || (r.error && r.error !== 'not_found')) {
+      const msg = upErr(r, "Couldn't delete it · try again");
+      say(msg);
+      if (sel === id) announce(msg);
+      return paintUpdates();
+    }
+    if (UP.id === id && UP.list) UP = { id, list: UP.list.filter((x) => Number(x.id) !== uid), state: 'ok' };
+    paintUpdates();
+    say('Update deleted');
+    if (sel === id) announce('Update deleted');
+    loadBuild(true);
+  }
+
   function sheetHTML() {
     const it = find(sel);
     if (!it) return '';
@@ -524,7 +784,8 @@ window.Roadmap = (() => {
     const stw = `<span class="bld-stw" data-s="${kind}">${ST[kind]}${STW[kind]}</span>`;
     const code = kind === 'shipped' ? '' : `<span class="bld-code">TASK-${it.id}</span><span>·</span>`;
     const top = `${code}${stw}${it.mine ? '<span>· yours</span>' : ''}`;
-    const { inner, foot } = it.mine && kind !== 'shipped' ? (kind === 'build' ? mineSheet(it) : otherSheet(it, kind)) : kind === 'open' ? openSheet(it) : otherSheet(it, kind);
+    const ups = kind === 'build' || kind === 'review' ? updatesHTML(it) : '';
+    const { inner, foot } = it.mine && kind !== 'shipped' ? (kind === 'build' ? mineSheet(it, ups) : otherSheet(it, kind, ups)) : kind === 'open' ? openSheet(it) : otherSheet(it, kind, ups);
     const head = `<h2>${esc(it.title)}</h2>${it.why ? `<p class="bld-why">${esc(it.why)}</p>` : ''}`;
     return (
       `<div class="bld-scrim" data-close><div class="bld-sheet" role="dialog" aria-modal="true" aria-label="${esc(it.title)}" tabindex="-1"><div class="bld-sh-top">${top}<button class="bld-x" type="button" data-close aria-label="Close">${ICON.x}</button></div>` +
@@ -556,6 +817,16 @@ window.Roadmap = (() => {
     const html = B && !buildGone ? (reward ? rewardHTML() : sel ? sheetHTML() : '') : '';
     if (html === layerHTML) return;
     layerHTML = html;
+    // A sheet drawn again over itself keeps its scroll, what's being typed (and the field's size) and where the focus was.
+    const was = layer.querySelector('.bld-sh-in');
+    const same = !!was && paintedSel === sel && !reward;
+    const keepTop = same ? was.scrollTop : 0;
+    const f = same && layer.contains(document.activeElement) ? document.activeElement : null;
+    const ta = f?.classList.contains('bld-ta') ? f : null;
+    const caret = ta ? [ta.selectionStart, ta.selectionEnd, ta.selectionDirection] : null;
+    const oldTa = same ? layer.querySelector('.bld-ta') : null;
+    const taBox = oldTa && { h: oldTa.style.height, top: oldTa.scrollTop };
+    const focusQ = f && !ta ? focusSel(f) : null;
     stopFire();
     stopFire = () => {};
     // Over a sheet that is already open, a new one doesn't animate in again.
@@ -563,14 +834,44 @@ window.Roadmap = (() => {
     if (!html) return;
     const c = layer.querySelector('canvas.bld-fire');
     if (c && window.Fire && !matchMedia('(prefers-reduced-motion: reduce)').matches) stopFire = Fire.burn(c, { reach: [80, 0, 0], scale: 10, life: 2000, look: 'orange' });
-    layer.querySelector('.bld-sheet')?.focus({ preventScroll: true });
+    paintedSel = reward ? 0 : sel;
+    const sheet = layer.querySelector('.bld-sheet');
+    if (sheet && !reward) {
+      paintUpdates();
+      const nta = layer.querySelector('.bld-ta');
+      if (nta && taBox) nta.style.height = taBox.h;
+      paintComposer(!!ta || focusCompose, caret);
+      if (nta && taBox) nta.scrollTop = taBox.top;
+      layer.querySelector('.bld-sh-in').scrollTop = keepTop;
+      if (focusCompose && nta) nta.scrollIntoView({ block: 'nearest' });
+      if (!layer.querySelector('.bld-ta:focus')) {
+        const back = focusQ && layer.querySelector(focusQ);
+        if (back && !back.disabled) back.focus({ preventScroll: true });
+        else sheet.focus({ preventScroll: true });
+      }
+    } else sheet?.focus({ preventScroll: true });
+    focusCompose = false;
+  }
+  // The same control in the sheet drawn again: by what it does (its data-*), the close button by its class.
+  function focusSel(n) {
+    if (n.classList.contains('bld-x')) return '.bld-x';
+    const q = ['act', 'ust', 'tick', 'uid', 'sel', 'text']
+      .filter((k) => n.dataset?.[k] != null)
+      .map((k) => `[data-${k}="${CSS.escape(n.dataset[k])}"]`)
+      .join('');
+    return q ? n.tagName.toLowerCase() + q : null;
   }
 
   function pick(id) {
     const was = sel;
     sel = id;
     sureBack = false;
+    sureDel = 0;
     paintLayer();
+    // Every time a sheet opens (the same one too): what it shows stays while the newest comes, and one that failed or
+    // was closed before its answer came loads again.
+    const it = id && B ? find(id) : null;
+    if (it && (B.building.includes(it) || B.review.includes(it))) loadUpdates(id, true);
     // A sheet closed: the focus goes back to its card (the board may have been drawn again since it opened).
     if (!id && was) el.querySelector(`.rm-body [data-sel="${was}"]`)?.focus({ preventScroll: true });
   }
@@ -669,6 +970,20 @@ window.Roadmap = (() => {
       sel = 0;
       return call('POST', `v1/build/${id}/give-back`, "couldn't give it back · try again", 'given back · it is open again');
     }
+    if (a?.act === 'compose' && B?.me?.task) {
+      focusCompose = true;
+      layerHTML = null;
+      return pick(B.me.task.id);
+    }
+    if (a?.act === 'post-update') return postUpdate();
+    if (a?.act === 'del-update') return deleteUpdate(Number(e.target.closest('[data-uid]').dataset.uid));
+    if (a?.act === 'ups-retry') return loadUpdates(sel);
+    const st = e.target.closest('[data-ust]');
+    if (st) {
+      draftOf(sel).status = hk(st.dataset.ust);
+      saveDraft(sel);
+      return paintComposer(false);
+    }
     if (a?.act === 'connect') return connectGithub();
     if (a?.act === 'copy') return copy(e.target.closest('[data-text]').dataset.text);
     const c = e.target.closest('[data-close]');
@@ -678,6 +993,35 @@ window.Roadmap = (() => {
   }
 
   // "Done when" ticks are the person's own notes to themselves, kept here.
+  // The composer: the draft is kept as it's typed; Cmd/Ctrl+Enter posts; the arrows move through the three statuses.
+  function onInput(e) {
+    if (!e.target.classList?.contains('bld-ta') || !sel) return;
+    const d = draftOf(sel);
+    const was = d.text.length;
+    d.text = e.target.value;
+    saveDraft(sel);
+    paintComposer(false);
+    // The field stops taking text at the limit: said once, as the counter can't be heard.
+    if (d.text.length >= MAX && was < MAX) announce(`${MAX} characters, the most an update can have`);
+  }
+  function onKey(e) {
+    if (e.target.classList?.contains('bld-ta') && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) {
+      // Taken here, so it isn't the app's own ⌘Return (Full Screen) or anything after it.
+      e.preventDefault();
+      e.stopPropagation();
+      return postUpdate();
+    }
+    const b = e.target.closest?.('[data-ust]');
+    if (b && ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      const i = SEG.indexOf(b.dataset.ust) + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : SEG.length - 1);
+      draftOf(sel).status = SEG[i % SEG.length];
+      saveDraft(sel);
+      paintComposer(false);
+      el.querySelector(`[data-ust="${draftOf(sel).status}"]`)?.focus();
+    }
+  }
+
   function onChange(e) {
     const k = e.target.dataset?.tick;
     if (k == null || !sel) return;
@@ -695,11 +1039,19 @@ window.Roadmap = (() => {
       '<div class="body rm-body"></div><div class="bld-layer"></div></section>';
     el.addEventListener('click', onClick);
     el.addEventListener('change', onChange);
+    el.addEventListener('input', onInput);
+    el.addEventListener('keydown', onKey);
     // Esc closes the reward or the sheet, and only that: cloud.js's Esc (on window, after this one) would also leave
     // the page for the dashboard.
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || !shown || !(reward || sel)) return;
       e.stopPropagation();
+      // An Esc that ends a Japanese/Chinese input's composition is the keyboard's own, not ours.
+      if (e.isComposing) return;
+      // In the composer with something typed, a first Esc only leaves the field (the text stays, as a draft does), to the
+      // sheet itself so the focus stays in the dialog; a second closes.
+      const f = document.activeElement;
+      if (!reward && f?.classList?.contains('bld-ta') && f.value.trim()) return el.querySelector('.bld-sheet')?.focus({ preventScroll: true });
       if (reward) closeReward();
       else pick(0);
     });
