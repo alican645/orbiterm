@@ -204,6 +204,10 @@ window.Wrapped = (() => {
   const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
 
   function buildCards(D) {
+    // Real accounts can lack parts of the recap (no token usage, no weekly place, no attacks): the server sends null or 0
+    // there. Those cards are left out (see the end); the defaults only keep the shared code below from tripping on them.
+    const has = { model: !!D.topModel, tokens: D.tokens > 0, place: D.weeks.length > 0 && D.bestPlace != null, attacks: D.attacks.fired + D.attacks.received > 0 };
+    D = { ...D, topModel: D.topModel ?? { id: '', name: '', share: 0 }, topEffort: D.topEffort ?? '', bestPlace: D.bestPlace ?? 0 };
     const hoursComment = D.hours < 5 ? 'Isınıyorsun.' : D.hours < 20 ? 'Güzel başlangıç.' : D.hours < 50 ? 'Bravo.' : D.hours < 100 ? 'Ciddi iş bu.' : D.hours < 200 ? 'Vay vay vay.' : 'Ehh… bu nasıl?';
     const ticks = (from, to, n) => Array.from({ length: n }, (_, i) => [from + (to - from) * Math.pow(i / n, 1.8), 'tick']);
     // quiz options: the four models you used most, in an order that does not give the answer away
@@ -622,7 +626,7 @@ window.Wrapped = (() => {
           txt(ctx, `#${D.tag}`, 84, 385, { size: 38, mono: true, color: C.ink, alpha: a0 * 0.6 });
           pill(ctx, D.persona.name, 80 + (measure(ctx, D.persona.name, 46, 850) + 72) / 2, 500, { size: 46, weight: 850, bg: C.ink, color: C.amber, h: 96, padX: 36, scale: seg(t, 0.5, 1, ease.outBack) });
           txt(ctx, `${D.rank} · Seviye ${D.level}`, 80, 690, { size: 54, weight: 800, color: C.ink, alpha: seg(t, 0.6, 1.1) });
-          const stats = [['AKTİF SAAT', nf.format(Math.round(D.hours))], ['FAVORİ MODEL', D.topModel.name], ['EN İYİ SIRA', `#${D.bestPlace}`], ['ALEVLİ GÜN', nf.format(D.fireDays)]];
+          const stats = [['AKTİF SAAT', nf.format(Math.round(D.hours))], has.model ? ['FAVORİ MODEL', D.topModel.name] : ['AKTİF GÜN', nf.format(D.activeDays)], has.place ? ['EN İYİ SIRA', `#${D.bestPlace}`] : ['EN UZUN SERİ', `${D.streak} gün`], ['ALEVLİ GÜN', nf.format(D.fireDays)]];
           stats.forEach(([label, value], i) => {
             const x = 80 + (i % 2) * 480, y = 960 + Math.floor(i / 2) * 300, a = seg(t, 0.7 + i * 0.15, 1.2 + i * 0.15);
             txt(ctx, label, x + 4, y, { size: 28, mono: true, color: C.amber, alpha: a });
@@ -630,7 +634,7 @@ window.Wrapped = (() => {
           });
           const a2 = seg(t, 1.5, 2);
           ctx.fillStyle = `rgba(255,244,230,${0.15 * a2})`; ctx.fillRect(80, 1560, 920, 3);
-          txt(ctx, `${bigStr(D.tokens)} token · ${D.badges.length} rozet · ${D.friends} arkadaş`, 80, 1650, { size: 44, weight: 650, alpha: a2 * 0.85 });
+          txt(ctx, [has.tokens && `${bigStr(D.tokens)} token`, `${D.badges.length} rozet`, `${D.friends} arkadaş`].filter(Boolean).join(' · '), 80, 1650, { size: 44, weight: 650, alpha: a2 * 0.85 });
           txt(ctx, 'orbiterm.dev', 80, 1730, { size: 32, mono: true, color: C.amber, alpha: a2 });
         },
       },
@@ -643,7 +647,7 @@ window.Wrapped = (() => {
       { bg: C.ink, fg: C.cream, accent: C.amber, deco: 'planet', kicker: 'İLK SEZONUM', big: String(D.activeDays), unit: all ? 'gün, hiç ara vermeden' : "gün Orbiterm'de çalıştım", sub: `${dateLoc(D.joined)} başladım.` },
       { bg: C.amber, fg: C.ink, accent: C.ink, deco: 'rings', kicker: 'BU SEZON', big: nf.format(Math.round(D.hours)), unit: 'saat AI ile çalıştım', sub: `${D.community.people} kişi arasında ${D.community.rank}. oldum.` },
       { bg: C.coal, fg: C.cream, accent: C.amber, deco: 'flames', kicker: 'ALEVLİ GÜNLERİM', big: nf.format(D.fireDays), unit: '5 saati geçtiğim gün', sub: `En uzun günüm: ${fmt1(D.bestDay.hours)} saat` },
-      { bg: C.violet, fg: C.cream, accent: C.gold, deco: 'bars', kicker: 'EN ÇOK ÇALIŞTIĞIM MODEL', big: D.topModel.name, bigSize: 230, unit: `token payı %${Math.round(D.topModel.share * 100)}`, sub: `${D.topEffort} effort` },
+      { bg: C.violet, fg: C.cream, accent: C.gold, deco: 'bars', kicker: 'EN ÇOK ÇALIŞTIĞIM MODEL', big: D.topModel.name, bigSize: 230, unit: `token payı %${Math.round(D.topModel.share * 100)}`, sub: D.topEffort ? `${D.topEffort} effort` : '' },
       { bg: C.cream, fg: C.ink, accent: C.violet, deco: 'glyphs', kicker: 'MODELLER BENİM İÇİN', big: fmt1(D.reasoning / b.div), unit: `${b.unit} token düşündü`, sub: `Toplamda ${bigStr(D.tokens)} token` },
       { bg: C.night, fg: C.cream, accent: C.gold, deco: 'line', kicker: 'SIRALAMA', big: `#${D.bestPlace}`, unit: D.weeksFirst > 0 ? `${D.weeksFirst} hafta zirvedeydim` : D.weeksTop10 > 0 ? `${D.weeksTop10} hafta ilk 10'daydım` : 'en iyi haftalık sıram', sub: '' },
       {
@@ -656,7 +660,8 @@ window.Wrapped = (() => {
       null, // the summary card is already a share card
     ];
     cards.forEach((c, i) => (c.poster = posters[i]));
-    return cards;
+    const keep = [true, true, true, has.model, has.tokens, has.place, has.attacks, true, true, true];
+    return cards.filter((_, i) => keep[i]);
   }
 
   function renderPoster(ctx, p) {
