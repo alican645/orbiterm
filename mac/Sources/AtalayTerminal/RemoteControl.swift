@@ -419,19 +419,19 @@ final class RemoteControl: NSObject {
         let reply = replier(c, conn, m)
         // The session is the one this Mac offered the nonce for: nothing the browser says picks it.
         guard let nonce = m["nonce"] as? String, let (sid, offer) = offers.first(where: { $0.value.nonce == nonce }) else {
-            return reply("That approval isn't open any more. Nothing was pressed.")
+            return reply(L("remote.reply.approvalClosed"))
         }
         // One answer per nonce, right or wrong: a new one comes with the next list.
         offers[sid] = nil
-        guard answering.insert(sid).inserted else { return reply("Another answer to this session is on its way. Nothing was pressed.") }
+        guard answering.insert(sid).inserted else { return reply(L("remote.reply.answerPending")) }
         let done = { [weak self] (why: String?) in
             self?.answering.remove(sid)
             reply(why)
             self?.pushSessions(force: true)
         }
-        guard Date().timeIntervalSince(offer.made) < Self.offerLife else { return done("That approval was offered more than 10 minutes ago. Nothing was pressed.") }
+        guard Date().timeIntervalSince(offer.made) < Self.offerLife else { return done(L("remote.reply.approvalOld")) }
         guard !hidden.contains(sid), let n = m["choice"] as? Int, let option = offer.prompt.options.first(where: { $0.n == n }) else {
-            return done("That isn't one of the options offered. Nothing was pressed.")
+            return done(L("remote.reply.badOption"))
         }
         DispatchQueue.global(qos: .userInitiated).async {
             let why = McpTools.answerFromWeb(sid, since: offer.since, fingerprint: offer.prompt.fingerprint, option: option)
@@ -443,7 +443,7 @@ final class RemoteControl: NSObject {
         let reply = replier(c, conn, m)
         guard let sid = m["sid"] as? String, let text = m["text"] as? String,
               briefs.contains(where: { $0.id == sid }), !hidden.contains(sid)
-        else { return reply("That session isn't shown on the web.") }
+        else { return reply(L("remote.reply.notShown")) }
         // askFromApp waits for the screen to show the text: off the main thread, as WorktreeShip's ask.
         DispatchQueue.global(qos: .userInitiated).async {
             let r = McpTools.askFromApp(sid, text)
@@ -456,7 +456,7 @@ final class RemoteControl: NSObject {
     private func watch(_ c: String, _ conn: Conn, _ m: [String: Any]) {
         let sid = m["sid"] as? String ?? ""
         guard briefs.contains(where: { $0.id == sid }), !hidden.contains(sid), terminal(sid) != nil else {
-            return seal(c, conn, ["t": "unwatched", "sid": String(sid.prefix(80)), "error": "This session's terminal can't be shown on the web."])
+            return seal(c, conn, ["t": "unwatched", "sid": String(sid.prefix(80)), "error": L("remote.reply.noTerminal")])
         }
         conn.watching = sid
         conn.shown = nil
@@ -679,7 +679,7 @@ final class RemoteControl: NSObject {
             return
         }
         if item == nil { item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength) }
-        let title = on.count == 1 ? "A browser is connected to this Mac" : "\(on.count) browsers are connected to this Mac"
+        let title = L("remote.menu.connected.mac", ["count": on.count])
         item?.button?.image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: title)
         item?.button?.toolTip = title
         let menu = NSMenu()
@@ -693,10 +693,10 @@ final class RemoteControl: NSObject {
             menu.addItem(row)
         }
         menu.addItem(.separator())
-        let drop = NSMenuItem(title: "Disconnect browsers", action: #selector(disconnectAllAction), keyEquivalent: "")
+        let drop = NSMenuItem(title: L("remote.menu.disconnect"), action: #selector(disconnectAllAction), keyEquivalent: "")
         drop.target = self
         menu.addItem(drop)
-        let off = NSMenuItem(title: "Turn off remote control", action: #selector(turnOff), keyEquivalent: "")
+        let off = NSMenuItem(title: L("remote.menu.turnOff"), action: #selector(turnOff), keyEquivalent: "")
         off.target = self
         menu.addItem(off)
         item?.menu = menu
@@ -794,10 +794,10 @@ final class RemotePageBridge: NSObject, WKScriptMessageHandlerWithReply {
         defer { asking = false; lastAsk = ProcessInfo.processInfo.systemUptime }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Turn on remote control from the web?"
-        alert.informativeText = "A browser you pair with this Mac, by opening its link or scanning its QR code, will see your Claude Code, Codex, Antigravity, Cursor and Gemini CLI sessions: their names, folders and whether they are waiting for you. Everything is encrypted between this Mac and that browser; Orbiterm's server only passes it on. You can hide a session, forget a browser or turn this off at any time."
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Turn on")
+        alert.messageText = L("remote.confirm.title")
+        alert.informativeText = L("remote.confirm.body.mac")
+        alert.addButton(withTitle: L("common.cancel"))
+        alert.addButton(withTitle: L("remote.confirm.turnOn"))
         return alert.runModal() == .alertSecondButtonReturn
     }
 }

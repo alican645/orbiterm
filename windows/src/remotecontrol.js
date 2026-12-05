@@ -536,29 +536,29 @@ function createRemoteControl(deps) {
     const reply = replier(c, conn, m);
     // The session is the one this PC offered the nonce for: nothing the browser says picks it.
     const hit = typeof m.nonce === 'string' ? [...offers].find(([, o]) => o.nonce === m.nonce) : null;
-    if (!hit) return reply("That approval isn't open any more. Nothing was pressed.");
+    if (!hit) return reply(require('./i18n').t('remote.reply.approvalClosed'));
     const [sid, offer] = hit;
     // One answer per nonce, right or wrong: a new one comes with the next list.
     offers.delete(sid);
-    if (answering.has(sid)) return reply('Another answer to this session is on its way. Nothing was pressed.');
+    if (answering.has(sid)) return reply(require('./i18n').t('remote.reply.answerPending'));
     answering.add(sid);
     const done = (why) => {
       answering.delete(sid);
       reply(why);
       pushSessions(true);
     };
-    if (Date.now() - offer.made >= OFFER_LIFE) return done('That approval was offered more than 10 minutes ago. Nothing was pressed.');
+    if (Date.now() - offer.made >= OFFER_LIFE) return done(require('./i18n').t('remote.reply.approvalOld'));
     const option = Number.isInteger(m.choice) ? offer.prompt.options.find((o) => o.n === m.choice) : null;
-    if (hidden.has(sid) || !option) return done("That isn't one of the options offered. Nothing was pressed.");
+    if (hidden.has(sid) || !option) return done(require('./i18n').t('remote.reply.badOption'));
     deps.mcp.answerFromWeb(sid, offer.since, offer.prompt.fingerprint, option)
-      .then(done, (e) => done(`Couldn't check the session (${e.message}). Nothing was pressed.`));
+      .then(done, (e) => done(require('./i18n').t('remote.reply.checkFail', { why: e.message })));
   }
 
   function prompt(c, conn, m) {
     const reply = replier(c, conn, m);
     const sid = m.sid;
     if (typeof sid !== 'string' || typeof m.text !== 'string' || !briefs.some((b) => b.sessionId === sid) || hidden.has(sid)) {
-      return reply("That session isn't shown on the web.");
+      return reply(require('./i18n').t('remote.reply.notShown'));
     }
     deps.mcp.askFromApp(sid, m.text).then((r) => reply(r.ok ? null : r.text), (e) => reply(e.message));
   }
@@ -567,7 +567,7 @@ function createRemoteControl(deps) {
   function watch(c, conn, m) {
     const sid = typeof m.sid === 'string' ? m.sid : '';
     if (!briefs.some((b) => b.sessionId === sid) || hidden.has(sid) || !terminal(sid)) {
-      return sendSealed(c, conn, { t: 'unwatched', sid: sid.slice(0, 80), error: "This session's terminal can't be shown on the web." });
+      return sendSealed(c, conn, { t: 'unwatched', sid: sid.slice(0, 80), error: require('./i18n').t('remote.reply.noTerminal') });
     }
     conn.watching = sid;
     conn.shown = null;
@@ -811,7 +811,7 @@ function createRemoteControl(deps) {
       return;
     }
     const { Tray, Menu, nativeImage } = electron;
-    const title = on.size === 1 ? 'A browser is connected to this PC' : `${on.size} browsers are connected to this PC`;
+    const title = require('./i18n').t('remote.menu.connected.win', { count: on.size });
     try {
       if (!tray) {
         tray = new Tray(nativeImage.createFromBitmap(trayBitmap(), { width: 32, height: 32, scaleFactor: 2 }));
@@ -822,8 +822,8 @@ function createRemoteControl(deps) {
         { label: title, enabled: false },
         ...(store ? store.browsers.filter((b) => on.has(b.id)).map((b) => ({ label: `   ${b.name}`, enabled: false })) : []),
         { type: 'separator' },
-        { label: 'Disconnect browsers', click: () => disconnectAll() },
-        { label: 'Turn off remote control', click: () => setEnabled(false) },
+        { label: require('./i18n').t('remote.menu.disconnect'), click: () => disconnectAll() },
+        { label: require('./i18n').t('remote.menu.turnOff'), click: () => setEnabled(false) },
       ]));
     } catch (e) {
       console.error('remote: no tray icon:', e.message);
@@ -840,9 +840,9 @@ function createRemoteControl(deps) {
     try {
       const opts = {
         type: 'warning',
-        message: 'Turn on remote control from the web?',
-        detail: 'A browser you pair with this PC, by opening its link, will see your Claude Code, Codex, Antigravity, Cursor and Gemini CLI sessions: their names, folders and whether they are waiting for you. Everything is encrypted between this PC and that browser; Orbiterm’s server only passes it on. You can hide a session, forget a browser or turn this off at any time.',
-        buttons: ['Cancel', 'Turn on'],
+        message: require('./i18n').t('remote.confirm.title'),
+        detail: require('./i18n').t('remote.confirm.body.win'),
+        buttons: [require('./i18n').t('common.cancel'), require('./i18n').t('remote.confirm.turnOn')],
         // Cancel is the one Enter and Esc press.
         defaultId: 0, cancelId: 0, noLink: true,
       };
