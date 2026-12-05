@@ -2,6 +2,7 @@
   "update.notWritable": "Uygulama bulunduğu yerde değiştirilemiyor · Uygulamalar klasörüne taşı",
   "update.failed": "Güncellenemedi · sonra tekrar dene",
   "name.fullSaved": "Yeni adın kaydedilemedi · bu adı çok kişi kullanıyor",
+  "name.reservedSaved": "Yeni adın kaydedilemedi · bu ad Orbiterm ekibine ayrılmış",
   "name.saveFailed": "Yeni adın kaydedilemedi",
   "brand.profile": "Profilin",
   "id.lv": "Sv. {level}",

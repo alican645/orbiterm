@@ -571,7 +571,11 @@ window.Profile = (() => {
       ? `<img class="me-pic" alt="" src="${esc(avatar)}">`
       : `<span class="me-pic pp-mono" aria-hidden="true">${esc(name.trim().charAt(0).toUpperCase() || '?')}</span>`;
     const dotHTML = presence ? Social.dot(presence) : '';
-    const nameHTML = `<h1 class="pp-name"><span>${esc(name)}</span><i class="pp-tag">${tagText(tag)}</i></h1>` +
+    // On the team (the API's `admin: true`, never the name): the root# plate and "Orbiterm team" under the name. The profile's
+    // answer decides once it's here; until then the row or friend it was opened from (yours: the social state's `me`).
+    const admin = (prof ? prof.admin : isSelf ? Social?.state()?.me?.admin : (seed || f || {}).admin) === true;
+    const staffHTML = admin && Social?.adminMark ? `<span class="adm-staff">${Social.adminMark({ admin }, 'lg')}<span>${esc(t('social.team'))}</span></span>` : '';
+    const nameHTML = `<h1 class="pp-name"><span>${esc(name)}</span><i class="pp-tag">${tagText(tag)}</i></h1>${staffHTML}` +
       (nick ? `<span class="pv-nick">${I18N.html('profile.nick.callThem', { nick })}</span>` : '');
     const linksHTML = isSelf
       ? (look ? links({ links: look.links }) : (A?.signedIn ? links(A) : ''))

@@ -134,7 +134,7 @@ window.Inbox = (() => {
     return {
       id: w && w.id, friend: !!f, name: (f && f.nick) || (f && f.name) || (w && w.name) || '?',
       tag: f ? f.tag : w && w.tag, avatar: f && f.avatar, presence: f && f.presence, xp: f && f.xp,
-      level: lvl, rank: lvl ? r.name : '', rc: lvl ? r.color : WARM,
+      level: lvl, rank: lvl ? r.name : '', rc: lvl ? r.color : WARM, admin: (f && f.admin) || (w && w.admin) || false,
     };
   }
   const av = (p, sub) =>
@@ -487,7 +487,7 @@ window.Inbox = (() => {
     const word = on && window.Social ? cap(Social.PRESENCE[p.presence]?.label || '') : '';
     const lvl = p.level ? t('inbox.person.level', { level: p.level, rank: p.rank }) : '';
     return `<div class="nf-person"><span class="nf-av" style="--rc:${p.rc}">${p.avatar ? `<img alt="" src="${esc(p.avatar)}">` : esc(p.name.charAt(0).toUpperCase())}${p.presence === 'online' ? '<i class="nf-pres"></i>' : ''}</span>` +
-      `<div><b>${esc(p.name)}${p.tag != null ? `<i>#${String(p.tag).padStart(4, '0')}</i>` : ''}</b>${word || lvl ? `<small style="--rc:${p.rc}">${esc([word, lvl].filter(Boolean).join(' · '))}</small>` : ''}</div></div>`;
+      `<div><b>${esc(p.name)}${p.tag != null ? `<i>#${String(p.tag).padStart(4, '0')}</i>` : ''}</b>${window.Social?.adminMark ? Social.adminMark(p, 'row') : ''}${word || lvl ? `<small style="--rc:${p.rc}">${esc([word, lvl].filter(Boolean).join(' · '))}</small>` : ''}</div></div>`;
   }
   // One moment as a card (with a Message button in a stack).
   function moment(it, i, say) {
@@ -497,7 +497,7 @@ window.Inbox = (() => {
       const b = l.badge, tn = tierName(b);
       m = metal(b.id, b.tier);
       pic = art(b.id, b.tier, 56);
-      text = `<b>${esc(p.name)}</b> ${esc(t('inbox.moment.earned'))} <span>${esc(badgeName(b))}${tn ? ` · ${esc(tn)}` : ''}</span>`;
+      text = `<b>${esc(p.name)}</b>${window.Social?.adminMark ? Social.adminMark(p, 'only') : ''} ${esc(t('inbox.moment.earned'))} <span>${esc(badgeName(b))}${tn ? ` · ${esc(tn)}` : ''}</span>`;
       const how = badgeHow(it);
       small = [how, b.rare != null ? t(rare(b.rare) ? 'inbox.moment.pct.rare' : 'inbox.moment.pct', { pct: pct(b.rare) }) : ''].filter(Boolean).join(' · ');
     } else {

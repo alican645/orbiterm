@@ -296,7 +296,9 @@ final class MessagePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate
                                      // The ✕ HIT plate's picture (attack.js only uses an http(s) URL).
                                      "avatar": String((msg["avatar"] as? String ?? "").prefix(2048)),
                                      // DANGER with the ship's taunt under it (its words are attack.js's own, never sent).
-                                     "taunt": msg["taunt"] as? Bool == true]
+                                     "taunt": msg["taunt"] as? Bool == true,
+                                     // The one who fired is on the team: DANGER draws the root# plate (the API's `admin: true`).
+                                     "admin": msg["admin"] as? Bool == true]
         guard let data = try? JSONSerialization.data(withJSONObject: banner), let json = String(data: data, encoding: .utf8) else { return }
         run("window.Attack && Attack.banner && Attack.banner(\(json))")
     }

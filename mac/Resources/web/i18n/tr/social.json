@@ -9,5 +9,7 @@
   "presence.invisible.hint": "çevrimdışı görünürsün, sohbet yine çalışır",
   "presence.offline": "çevrimdışı",
   "preview.sealed": "🔒 eski şifreli mesaj",
-  "preview.code": "</> kod"
+  "preview.code": "</> kod",
+  "adminAria": "Orbiterm yöneticisi",
+  "team": "Orbiterm ekibi"
 }

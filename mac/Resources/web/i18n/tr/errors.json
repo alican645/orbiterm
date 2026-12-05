@@ -4,6 +4,7 @@
   "unauthorized": "Bu {machine} üzerindeki giriş düştü. Uygulamayı yeniden başlat.",
   "offline": "Sunucuya ulaşılamıyor. Tekrar dene.",
   "name_full": "Bu adı çok fazla hacker kullanıyor. Başka bir ad dene.",
+  "name_reserved": "Bu ad Orbiterm ekibine ayrılmış. Başka bir ad dene.",
   "too_many": "Şimdilik çok fazla istek var. Biraz sonra tekrar dene.",
   "rate_limited": "Çok fazla deneme. Biraz bekle ve tekrar dene.",
   "not_found": "Bulunamadı.",

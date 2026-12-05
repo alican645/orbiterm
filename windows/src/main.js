@@ -2324,6 +2324,7 @@ function handleRadar(msg) {
         sound: msg.sound === true,
         avatar: String(typeof msg.avatar === 'string' ? msg.avatar : '').slice(0, 2048),
         taunt: msg.taunt === true,
+        admin: msg.admin === true,
       };
       runPanel(panels.notices, `window.Attack && Attack.banner && Attack.banner(${JSON.stringify(banner)})`);
       return true;

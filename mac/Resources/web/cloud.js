@@ -133,7 +133,7 @@ window.Cloud = (() => {
     shownError = s.updateError;
     // A name picked offline that the API refused once it was back.
     if (s.nameError && s.nameError !== shownNameError) {
-      toast(s.nameError === 'name_full' ? t('cloud.name.fullSaved') : t('cloud.name.saveFailed'));
+      toast(s.nameError === 'name_full' ? t('cloud.name.fullSaved') : s.nameError === 'name_reserved' ? t('cloud.name.reservedSaved') : t('cloud.name.saveFailed'));
     }
     shownNameError = s.nameError;
     // The welcome until there's a name: a token taken to sign in with (the welcome's "begin") has none yet.
@@ -1624,7 +1624,7 @@ window.Cloud = (() => {
       const hover = f.nick ? `${f.name}${tag} · ` : '';
       return `<div class="mn-row fr-row${fire.cls}" data-id="${esc(f.id)}"${fire.tip}>` +
         `${fire.canvas}<span class="fr-av st-${esc(f.presence || 'offline')}" style="--rc:${r.color}">${pic}${Social.dot(f.presence)}</span>` +
-        `<div class="mn-main" title="${esc(hover)}${esc(t('cloud.friends.clickProfile'))}"><span class="lb-l1">${name}` +
+        `<div class="mn-main" title="${esc(hover)}${esc(t('cloud.friends.clickProfile'))}"><span class="lb-l1">${name}${Social.adminMark(f, 'row')}` +
         `${window.Badges && f.badge ? window.Badges.small(f.badge, 24, f.id) : ''}${fire.mark}</span><small${(ndgNew && nudges) || (atkNew && unseen) || (f.last && f.unread) ? ' class="fr-new"' : ''}>${sub}</small></div>` +
         `${today}${count ? `<i class="cnt hot">${count}</i>` : ''}<span class="fr-btns">${window.Attack?.button ? window.Attack.button(f, 'row') : ''}<button class="mn-btn mn-ic" type="button" data-act="profile" aria-label="${esc(t('cloud.friends.profile'))}" title="${esc(t('cloud.friends.profile'))}">${FR_IC.person}</button>` +
         `<button class="mn-btn mn-ic" type="button" data-act="chat" aria-label="${esc(t('cloud.friends.message'))}" title="${esc(t('cloud.friends.messageTip'))}">${FR_IC.bubble}</button></span></div>`;
@@ -2380,7 +2380,7 @@ window.Cloud = (() => {
     const anon = !u.id;
     const fire = isLiveWeek() && !tokens() && !anon ? fireTier(u.fire, place - 1) : 0;
     const burn = fire && !reduced() ? `<canvas class="bd-fire" data-look="${fire === 2 ? 'blue' : 'orange'}" data-reach="${Math.round((place === 1 ? 40 : place === 2 ? 30 : 22) / (fire === 2 ? 1.45 : 1))}" aria-hidden="true"></canvas>` : '';
-    const who = anon ? `<b>${esc(t('leaderboard.anon'))}</b>` : `<b>${esc(u.name)}</b><i class="bd-tag">${tagText(u.tag)}</i>`;
+    const who = anon ? `<b>${esc(t('leaderboard.anon'))}</b>` : `<b>${esc(u.name)}</b><i class="bd-tag">${tagText(u.tag)}</i>${Social.adminMark(u, 'only')}`;
     const badge = window.Badges && u.badge ? `<span class="bd-cbadge">${window.Badges.small(u.badge, place === 1 ? 38 : 30, u.me ? null : u.id)}</span>` : '';
     const label = esc(t('leaderboard.champAria', {
       place: t(place === 1 ? 'leaderboard.first' : place === 2 ? 'leaderboard.second' : 'leaderboard.third'),
@@ -2425,7 +2425,7 @@ window.Cloud = (() => {
     return (
       `<button type="button" class="bd-row${u.me ? ' me' : ''}${u.pos <= 10 ? ' top' : ''}${fire ? ' fire' : ''}" data-open="${esc(u.id)}" style="--k:${k};--rc:${r.color}" aria-label="${label}">` +
       `${burn}<span class="bd-pos">${u.pos}${move}</span>${bdAvatar(u)}` +
-      `<span class="bd-who"><span class="bd-l1"><span class="bd-name">${esc(u.name)}</span><i class="bd-tag">${tagText(u.tag)}</i>${u.me ? `<em class="bd-you">${esc(t('leaderboard.you'))}</em>` : ''}${u.friend ? BD_I.friend : ''}${badge}${flameMark(fire)}${u.me && u.anon ? `<em class="lb-hid" title="${esc(t('leaderboard.hiddenTip'))}">${esc(t('leaderboard.hidden'))}</em>` : ''}</span>` +
+      `<span class="bd-who"><span class="bd-l1"><span class="bd-name">${esc(u.name)}</span><i class="bd-tag">${tagText(u.tag)}</i>${Social.adminMark(u, 'row')}${u.me ? `<em class="bd-you">${esc(t('leaderboard.you'))}</em>` : ''}${u.friend ? BD_I.friend : ''}${badge}${flameMark(fire)}${u.me && u.anon ? `<em class="lb-hid" title="${esc(t('leaderboard.hiddenTip'))}">${esc(t('leaderboard.hidden'))}</em>` : ''}</span>` +
       `<span class="bd-l2">${gap ? `${gap} · ` : ''}${esc(t('cloud.id.lv', { level: u.level }))} · <span class="rk">${esc(r.name)}</span>${what ? ` · ${what}` : ''}</span></span>` +
       `${boardSparkHTML(u) || '<span></span>'}<span class="bd-score"${tokens() ? ` title="${Xp.num(u.tokens)} ${unit()}"` : ''}>${scoreText(u)}<i>${unit().toLocaleUpperCase(I18N.locale)}</i></span>${BD_I.chev}</button>`
     );

@@ -56,7 +56,14 @@ window.Community = (() => {
   const away = () => document.documentElement.classList.contains('paused');
 
   // Fixed templates.
+  // The root# plate (social.css) right after the first <b>name</b> of the line, from the server's `admin: true` (never
+  // after your own "You"). Names and nicknames come in escaped (I18N.html), so the first </b> is the template's own.
   function words(l) {
+    const out = wordsOf(l);
+    const m = !l.mine && l.who && l.who.admin === true && window.Social?.adminMark ? Social.adminMark(l.who, 'only') : '';
+    return m ? out.replace('</b>', `</b>${m}`) : out;
+  }
+  function wordsOf(l) {
     const w = l.who;
     switch (l.kind) {
       case 'badge': {

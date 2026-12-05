@@ -24,7 +24,7 @@ window.Messages = (() => {
     const xp = p.xp || Social.friend(p.id)?.xp;
     // A nickname you gave them shows instead of their name, as on Steam; their own name#tag on hover.
     const nick = p.id && Social.nick(p.id);
-    return `${Social.dot(p.presence)}<span${nick ? ` title="${esc(Social.handle(p))}"` : ''}>${esc(nick || Social.handle(p))}</span>${xp ? Xp.badge(xp.level) : ''}`;
+    return `${Social.dot(p.presence)}<span${nick ? ` title="${esc(Social.handle(p))}"` : ''}>${esc(nick || Social.handle(p))}</span>${Social.adminMark({ admin: p.admin ?? Social.friend(p.id)?.admin }, 'only')}${xp ? Xp.badge(xp.level) : ''}`;
   };
   const PEEK_MS = 12_000;
   // The nudge (nudge.ts): its mark, a chat bubble with two buzz lines, and Reduce Motion (the page's CSS and the native shake
@@ -1571,10 +1571,10 @@ window.Messages = (() => {
     if (id === 'me') {
       const m = Social.state()?.me;
       if (!m) return null;
-      return { id, me: true, name: m.name, tag: m.tag, short: m.name, presence: m.status || 'online', avatar: you && you.avatar, xp: you && you.xp };
+      return { id, me: true, name: m.name, tag: m.tag, short: m.name, presence: m.status || 'online', avatar: you && you.avatar, xp: you && you.xp, admin: m.admin };
     }
     const f = Social.friend(id);
-    if (f) return { id, name: f.name, tag: f.tag, nick: f.nick, short: f.nick || f.name, presence: f.presence || 'offline', avatar: f.avatar, xp: f.xp, badge: f.badge };
+    if (f) return { id, name: f.name, tag: f.tag, nick: f.nick, short: f.nick || f.name, presence: f.presence || 'offline', avatar: f.avatar, xp: f.xp, badge: f.badge, admin: f.admin };
     const name = convs.get(id)?.name || t('messages.chat.them');
     return { id, gone: true, name, short: name.replace(/#\d+$/, ''), presence: 'offline' };
   }
@@ -1924,10 +1924,11 @@ window.Messages = (() => {
     const f = Social.friend(id);
     const unread = !on && f && Social.unreadOf(f);
     const hasNudge = !on && nudged.has(id);
-    const line = p.gone ? t('messages.tab.gone') : hasNudge ? t('messages.tab.nudged') : `${stateLabel(p)}${p.xp ? t('messages.tab.lv', { level: p.xp.level }) : ''}`;
+    const mark = p.admin ? Social.adminMark(p, 'tab') : '';
+    const line = p.gone ? t('messages.tab.gone') : hasNudge ? t('messages.tab.nudged') : `${stateLabel(p)}${p.xp && !mark ? t('messages.tab.lv', { level: p.xp.level }) : ''}`;
     return `<div class="fc-tab${on ? ' on' : ''}${unread ? ' unread' : ''}${hasNudge ? ' ndg' : ''}" role="tab" aria-selected="${on}" data-st="${esc(p.presence)}" data-act="tab" data-tab="${esc(id)}" data-who="${esc(id)}">` +
       `<span class="fc-tav" data-act="who">${pic(p, 'fc-pic')}<i class="fc-bar"></i></span>` +
-      `<span class="fc-tl"><b data-act="who">${esc(p.short)}</b><small>${esc(line)}</small></span>` +
+      `<span class="fc-tl"><b data-act="who">${esc(p.short)}</b><small>${mark}${esc(line)}</small></span>` +
       `<button class="fc-tx" data-act="tabclose" title="${esc(t('messages.tab.closeTitle'))}" aria-label="${esc(t('messages.tab.close'))}">×</button></div>`;
   }
 
@@ -2115,11 +2116,11 @@ window.Messages = (() => {
     h.dataset.st = p.presence;
     h.innerHTML =
       `<span class="fc-avw" data-act="who" data-who="${esc(who)}">${pic(p, 'fc-pic')}<i class="fc-bar"></i></span>` +
-      `<span class="fc-name" data-act="who" data-who="${esc(who)}">${esc(p.short)}</span>` +
+      `<span class="fc-name" data-act="who" data-who="${esc(who)}">${esc(p.short)}</span>${Social.adminMark(p, 'only')}` +
       `<time class="fc-time" title="${esc(I18N.fmtDate(new Date(m.at), { dateStyle: 'medium', timeStyle: 'short' }))}">${esc(stamp(m.at))}</time>`;
     return h;
   }
-  const headSig = (m, p) => `${m.mine ? 1 : 0}|${p.short}|${p.presence}|${p.avatar || ''}|${p.xp ? p.xp.level : ''}|${stamp(m.at)}`;
+  const headSig = (m, p) => `${m.mine ? 1 : 0}|${p.short}|${p.presence}|${p.avatar || ''}|${p.xp ? p.xp.level : ''}|${p.admin ? 1 : 0}|${stamp(m.at)}`;
 
   function dayRow(at) {
     const d = el('div', 'fc-day');

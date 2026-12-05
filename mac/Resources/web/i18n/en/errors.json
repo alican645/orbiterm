@@ -4,6 +4,7 @@
   "unauthorized": "This {machine} lost its sign-in. Restart the app.",
   "offline": "Can't reach the server. Try again.",
   "name_full": "Too many hackers use this name. Try another.",
+  "name_reserved": "That name is kept for the Orbiterm team. Try another.",
   "too_many": "Too many requests for now. Try again in a bit.",
   "rate_limited": "Too many tries. Wait a moment and try again.",
   "not_found": "We couldn't find that.",

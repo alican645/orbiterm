@@ -9,5 +9,7 @@
   "presence.invisible.hint": "you look offline, chat still works",
   "presence.offline": "offline",
   "preview.sealed": "🔒 older encrypted message",
-  "preview.code": "</> code"
+  "preview.code": "</> code",
+  "adminAria": "Orbiterm admin",
+  "team": "Orbiterm team"
 }

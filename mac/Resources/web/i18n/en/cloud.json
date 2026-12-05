@@ -2,6 +2,7 @@
   "update.notWritable": "Can't replace the app where it is · move it to Applications",
   "update.failed": "Update failed · try again later",
   "name.fullSaved": "Couldn't save your new name · too many hackers use it",
+  "name.reservedSaved": "Couldn't save your new name · it's kept for the Orbiterm team",
   "name.saveFailed": "Couldn't save your new name",
   "brand.profile": "Your profile",
   "id.lv": "Lv {level}",

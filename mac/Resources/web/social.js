@@ -383,9 +383,21 @@ window.Social = (() => {
   const prefsFrom = (set) => Object.fromEntries(['feed', 'tokensName', 'tokensDetail', 'hitCard']
     .filter((k) => `social.${k}` in set).map((k) => [k, set[`social.${k}`] !== false]));
 
+  // The admin plate (social.css "root#"): `size` is row | tab | dgr | lg | only (the caret cell alone, for tight places).
+  // Only the server's `admin: true` draws it; the name is never looked at. Empty for anyone else.
+  const HASH = '<svg viewBox="0 0 8 10" aria-hidden="true"><path d="M2.75 .7v8.6M5.25 .7v8.6M.7 3.55h6.6M.7 6.45h6.6"/></svg>';
+  const ADM_SIZES = new Set(['row', 'tab', 'dgr', 'lg', 'only']);
+  const adminMark = (p, size = 'row') => {
+    if (!p || p.admin !== true) return '';
+    const s = ADM_SIZES.has(size) ? size : 'row';
+    const label = String(t('social.adminAria')).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return `<span class="adm ${s}" role="img" aria-label="${label}" title="${label}">${s === 'only' ? '' : '<b class="adm-w" aria-hidden="true">root</b>'}<i class="adm-k" aria-hidden="true">${HASH}</i></span>`;
+  };
+
   return {
     PRESENCE,
     dot,
+    adminMark,
     handle,
     orb: () => O,
     orbText,

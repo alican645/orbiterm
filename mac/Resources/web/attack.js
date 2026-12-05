@@ -301,7 +301,7 @@ window.Attack = (() => {
       // reticle), the ship after it, DANGER at the blast, a cancel within the lock takes it down. The strip is the banner's.
       if (kind === 'show') {
         const name = String(b.name || '').slice(0, 40);
-        const danger = { kind: 'danger', name, sound: b.sound !== false, taunt: b.taunt === true };
+        const danger = { kind: 'danger', name, sound: b.sound !== false, taunt: b.taunt === true, admin: b.admin === true };
         if (SCREEN && window.AttackScreen) return void AttackScreen.start({ onBlast: () => banner(danger), onEnd: afterShow });
         // No show here (Windows, or its script missing): DANGER alone, about when the blast would be.
         return void banner({ ...danger, delay: 5000 });
@@ -344,7 +344,7 @@ window.Attack = (() => {
         ? `<div class="atk-hitplate${still}" aria-hidden="true">${pic}<i>\u2715</i><b>${TEXT.hitPlate}</b><span>${name}</span></div>`
         : kind === 'danger'
         ? `<div class="atk-banner${still}" aria-hidden="true"><i class="atk-haz"></i><div class="atk-in"><b class="atk-big"><i>⚠</i>${TEXT.dangerBig}</b>` +
-          `<span class="atk-who">${TEXT.dangerWho(String(b.name || '').slice(0, 40))}</span>${b.taunt ? `<span class="atk-taunt">${esc(TEXT.taunt)}</span>` : ''}</div><i class="atk-haz"></i></div>`
+          `<span class="atk-who">${b.admin === true && window.Social?.adminMark ? Social.adminMark(b, 'dgr') : ''}${TEXT.dangerWho(String(b.name || '').slice(0, 40))}</span>${b.taunt ? `<span class="atk-taunt">${esc(TEXT.taunt)}</span>` : ''}</div><i class="atk-haz"></i></div>`
         : `<div class="atk-banner lock${kind === 'lost' ? ' lost' : ''}${still}" aria-hidden="true"><i class="atk-ret">${RET}</i><div class="atk-in">` +
           `<b class="atk-big">${kind === 'lost' ? TEXT.lostBig : esc(label)}</b></div></div>`;
       sr.textContent = kind === 'hit' ? `${TEXT.hitToast(String(b.name || '').slice(0, 40))}` : kind === 'danger' ? `${TEXT.dangerAria(String(b.name || '').slice(0, 40))}${b.taunt ? ` ${TEXT.taunt}` : ''}` : kind === 'lost' ? TEXT.lostAria : TEXT.lockAria(String(b.name || '').slice(0, 40));
@@ -464,8 +464,8 @@ window.Attack = (() => {
     const showMs = SHOW_MS + (SCREEN ? LOAD_MS : 0);
     busyUntil = Date.now() + showMs;
     try {
-      if (SCREEN) h.radar.postMessage({ type: 'attack', name, kind: 'show', delay: 0, sound: true, taunt: true });
-      else h.radar.postMessage({ type: 'attack', name, kind: 'danger', delay: 5000, sound: true, taunt: true });
+      if (SCREEN) h.radar.postMessage({ type: 'attack', name, kind: 'show', delay: 0, sound: true, taunt: true, admin: ev.from.admin === true });
+      else h.radar.postMessage({ type: 'attack', name, kind: 'danger', delay: 5000, sound: true, taunt: true, admin: ev.from.admin === true });
     } catch {}
     clearTimeout(timer);
     timer = setTimeout(next, showMs + 300);

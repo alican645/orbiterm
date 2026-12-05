@@ -169,6 +169,7 @@
 .fc-tl b { color: var(--st); font-size: 12px; font-weight: 600; line-height: 15px; }
 .fc-tab:not(.on) .fc-tl b { opacity: 0.85; }
 .fc-tab.on .fc-tl b:hover { text-decoration: underline; }
+.fc-tab.on .fc-tl .adm > b:hover { text-decoration: none; }
 .fc-tl small { color: var(--dim); font-size: 10px; line-height: 13px; }
 .fc-tx { display: flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; margin-left: 2px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dim); font: 15px/1 var(--font-sans); cursor: pointer; opacity: 0; }
 .fc-tab:hover .fc-tx, .fc-tab.on .fc-tx, .fc-tx:focus-visible { opacity: 1; }
@@ -592,6 +593,8 @@ body.danger-on #msgbox { display: none; }
 .fc-wait .fc-tl b, .fc-wait .fc-tl small { color: transparent; text-decoration: none; }
 .fc-wait .fc-tl b { width: 96px; height: 11px; }
 .fc-wait .fc-tl small { width: 60px; height: 8px; }
+/* The admin plate (social.css) waits with the rest of the tab's second line. */
+.fc-wait .fc-tl .adm { visibility: hidden; }
 @keyframes fc-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) {
   .fc-sk i, .fc-wait .fc-tab .fc-pic, .fc-wait .fc-tl b, .fc-wait .fc-tl small { animation: none; }
