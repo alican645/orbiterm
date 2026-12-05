@@ -556,7 +556,7 @@ final class RemoteControl: NSObject {
         let waiting = Set(shown.filter { $0.status == "waiting" }.map(\.id))
         offers = offers.filter { waiting.contains($0.key) }
         return shown.map { b in
-            var row: [String: Any] = ["id": b.id, "ai": WorktreeNudge.aiOf(b) ?? "ai", "name": clip(redactMore(WorktreeNudge.name(b)), 40),
+            var row: [String: Any] = ["id": b.id, "ai": WorktreeNudge.aiOf(b) ?? (b.name == "Gemini" ? "gemini" : "ai"), "name": clip(redactMore(WorktreeNudge.name(b)), 40),
                                       "title": clip(redactMore(b.title), 100), "folder": clip(redactMore((b.cwd as NSString).lastPathComponent), 60),
                                       "status": b.status]
             if let w = b.waitingFor, !w.isEmpty { row["waitingFor"] = clip(redactMore(w), 160) }
@@ -795,7 +795,7 @@ final class RemotePageBridge: NSObject, WKScriptMessageHandlerWithReply {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Turn on remote control from the web?"
-        alert.informativeText = "A browser you pair with this Mac, by opening its link or scanning its QR code, will see your Claude Code, Codex, Antigravity and Cursor sessions: their names, folders and whether they are waiting for you. Everything is encrypted between this Mac and that browser; Orbiterm's server only passes it on. You can hide a session, forget a browser or turn this off at any time."
+        alert.informativeText = "A browser you pair with this Mac, by opening its link or scanning its QR code, will see your Claude Code, Codex, Antigravity, Cursor and Gemini CLI sessions: their names, folders and whether they are waiting for you. Everything is encrypted between this Mac and that browser; Orbiterm's server only passes it on. You can hide a session, forget a browser or turn this off at any time."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Turn on")
         return alert.runModal() == .alertSecondButtonReturn

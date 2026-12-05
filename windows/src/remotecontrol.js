@@ -689,7 +689,7 @@ function createRemoteControl(deps) {
     const out = [];
     for (const b of shown) {
       const row = {
-        id: b.sessionId, ai: aiOf(b) || 'ai', name: clip(redactMore(nameOf(b)), 40), title: clip(redactMore(b.title || ''), 100),
+        id: b.sessionId, ai: aiOf(b) || (b.name === 'Gemini' ? 'gemini' : 'ai'), name: clip(redactMore(nameOf(b)), 40), title: clip(redactMore(b.title || ''), 100),
         folder: clip(redactMore(baseName(b.cwd)), 60), status: b.status,
       };
       if (b.waitingFor) row.waitingFor = clip(redactMore(String(b.waitingFor)), 160);
@@ -841,7 +841,7 @@ function createRemoteControl(deps) {
       const opts = {
         type: 'warning',
         message: 'Turn on remote control from the web?',
-        detail: 'A browser you pair with this PC, by opening its link, will see your Claude Code, Codex, Antigravity and Cursor sessions: their names, folders and whether they are waiting for you. Everything is encrypted between this PC and that browser; Orbiterm’s server only passes it on. You can hide a session, forget a browser or turn this off at any time.',
+        detail: 'A browser you pair with this PC, by opening its link, will see your Claude Code, Codex, Antigravity, Cursor and Gemini CLI sessions: their names, folders and whether they are waiting for you. Everything is encrypted between this PC and that browser; Orbiterm’s server only passes it on. You can hide a session, forget a browser or turn this off at any time.',
         buttons: ['Cancel', 'Turn on'],
         // Cancel is the one Enter and Esc press.
         defaultId: 0, cancelId: 0, noLink: true,

@@ -50,6 +50,63 @@ check(edit?.options.map(\.key) == ["y", "\u{1b}"], "codex edit: only y and Esc")
 check(ApprovalPrompt.parse(fixture("codex-0.174.0-exec.txt"), kind: "claude") == nil, "codex's menu read as claude: nil")
 check(ApprovalPrompt.parse(fixture("codex-0.174.0-exec.txt"), kind: "cursor") == nil, "a tool not checked by hand: nil")
 
+// Antigravity: a command, a new file, an edit, in its default mode. Offered: the digits of Yes and No; never 2 or 3 of
+// the command's (always allow, in this conversation or in settings.json).
+for name in ["agy-1.5.23-shell.txt", "agy-1.5.23-shell-2.txt"] {
+    let p = ApprovalPrompt.parse(fixture(name), kind: "agy")
+    check(p?.question == "Run this command?", "\(name): question")
+    check(p?.options == [O(n: 1, label: "Yes", key: "1"), O(n: 4, label: "No", key: "4")], "\(name): only Yes (1) and No (4)")
+    check(p?.detail == ["Requesting permission for:", "touch probe-agy-shell.txt"], "\(name): detail")
+    check(p.map { !$0.above.contains("Run this command") } == true, "\(name): above leaves the menu out")
+}
+let agyWrite = ApprovalPrompt.parse(fixture("agy-1.5.23-write.txt"), kind: "agy")
+check(agyWrite?.question == "Allow creation of this file?", "agy write: question")
+check(agyWrite?.options == [O(n: 1, label: "Yes", key: "1"), O(n: 2, label: "No", key: "2")], "agy write: Yes (1) and No (2)")
+check(agyWrite?.detail.last == "1  +  hi", "agy write: detail")
+let agyEdit = ApprovalPrompt.parse(fixture("agy-1.5.23-edit.txt"), kind: "agy")
+check(agyEdit?.question == "Accept this file edit?", "agy edit: question")
+check(agyEdit?.options == [O(n: 1, label: "Yes", key: "1"), O(n: 2, label: "No", key: "2")], "agy edit: Yes (1) and No (2)")
+check(agyEdit.map { !$0.detail.contains { $0.hasPrefix("shift+tab") } && !$0.above.contains("shift+tab") } == true,
+      "agy edit: its auto-approve hint is neither detail nor above")
+check(ApprovalPrompt.parse(fixture("agy-1.5.23-after-no.txt"), kind: "agy") == nil, "agy after No: nil")
+check(ApprovalPrompt.parse(fixture("agy-1.5.23-shell.txt"), kind: "claude") == nil, "agy's menu read as claude: nil")
+let agyBase = fixture("agy-1.5.23-shell.txt")
+check(ApprovalPrompt.parse(agyBase.replacingOccurrences(of: "Run this command?", with: "Run these commands?"), kind: "agy") == nil,
+      "agy: a question not checked by hand: nil")
+check(ApprovalPrompt.parse(agyBase.replacingOccurrences(of: "  ↑/↓ Navigate", with: "  Navigate"), kind: "agy") == nil, "agy: no hint line: nil")
+check(ApprovalPrompt.parse(agyBase.replacingOccurrences(of: "> 1. Yes, run command", with: "> 1. Yes, run all commands"), kind: "agy")?
+      .options.map(\.n) == [4], "agy: a Yes not on the list isn't offered")
+
+// Gemini CLI: a command and a file write, untrusted and trusted folder. Offered: 1 (Allow once) and Esc (No, suggest
+// changes); never "Allow for this session" or "Modify with external editor".
+for name in ["gemini-0.68.0-shell-untrusted.txt", "gemini-0.68.0-shell-untrusted-2.txt", "gemini-0.68.0-shell.txt"] {
+    let p = ApprovalPrompt.parse(fixture(name), kind: "gemini")
+    check(p?.question == "Allow execution of [Shell]?", "\(name): question")
+    check(p?.options.map(\.label) == ["Yes", "No"] && p?.options.map(\.key) == ["1", "\u{1b}"], "\(name): only Yes (1) and No (Esc)")
+    check(p?.detail == ["Shell  touch probe-gemini-shell.txt", "touch probe-gemini-shell.txt"], "\(name): detail")
+    check(p.map { !$0.above.contains("Allow execution") } == true, "\(name): above leaves the menu out")
+    check(ApprovalPrompt.geminiWaiting(fixture(name)) == "Allow execution of [Shell]?", "\(name): waiting")
+}
+check(ApprovalPrompt.parse(fixture("gemini-0.68.0-shell.txt"), kind: "gemini")?.options == [O(n: 1, label: "Yes", key: "1"), O(n: 3, label: "No", key: "\u{1b}")],
+      "gemini trusted: Allow for this session (2) left out")
+let gWrite = ApprovalPrompt.parse(fixture("gemini-0.68.0-write-untrusted.txt"), kind: "gemini")
+check(gWrite?.question == "Apply this change?", "gemini write: question")
+check(gWrite?.options == [O(n: 1, label: "Yes", key: "1"), O(n: 3, label: "No", key: "\u{1b}")], "gemini write: external editor (2) left out")
+check(gWrite?.detail == ["WriteFile  Writing to probe-gemini-write.txt", "1 hi"], "gemini write: detail")
+check(ApprovalPrompt.parse(fixture("gemini-0.68.0-after-no.txt"), kind: "gemini") == nil, "gemini after No: nil")
+check(ApprovalPrompt.geminiWaiting(fixture("gemini-0.68.0-after-no.txt")) == nil, "gemini after No: not waiting")
+check(ApprovalPrompt.parse(fixture("gemini-0.68.0-shell.txt"), kind: "claude") == nil, "gemini's menu read as claude: nil")
+check(ApprovalPrompt.parse(fixture("claude-2.1.337-bash.txt"), kind: "gemini") == nil, "claude's menu read as gemini: nil")
+let gBase = fixture("gemini-0.68.0-shell-untrusted.txt")
+check(ApprovalPrompt.parse(gBase + "\n✦ Done.\n", kind: "gemini") == nil, "gemini: a dialog left above newer output: nil")
+check(ApprovalPrompt.parse(gBase.replacingOccurrences(of: "? Shell  touch", with: "? WebFetch  touch"), kind: "gemini") == nil,
+      "gemini: a tool not checked by hand: nil")
+check(ApprovalPrompt.parse(gBase.replacingOccurrences(of: "● 1. Allow once     ", with: "● 1. Allow always   "), kind: "gemini")?
+      .options.map(\.label) == ["No"], "gemini: an always-allow in place of Allow once isn't offered")
+check(ApprovalPrompt.parse(gBase.replacingOccurrences(of: "Allow execution of [Shell]?", with: "Allow execution of [Shell] "), kind: "gemini") == nil,
+      "gemini: no question: nil")
+check(ApprovalPrompt.parse(fixture("codex-0.174.0-exec.txt"), kind: "cursor") == nil, "cursor (not checked by hand): nil")
+
 // Made up: what it must refuse.
 let base = fixture("claude-2.1.337-bash.txt")
 func swap(_ a: String, _ b: String) -> String { base.replacingOccurrences(of: a, with: b) }

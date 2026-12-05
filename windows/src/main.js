@@ -956,6 +956,8 @@ const mcp = createMcp({
   // Asked only once the app runs (start, refresh), after notesAI is made.
   notesAccess: () => notesAI.access(),
 });
+// Gemini CLI's approvals are read from its screen (engine.readGeminiScreen).
+engine.setScreenReader((tab) => mcp.screenText(tab));
 
 // Remote control from the web (remotecontrol.js, the Mac's RemoteControl.swift): Settings › Privacy turns it on (asked
 // natively); a browser paired with this PC sees its AI sessions on remote.orbiterm.dev/remote/, end-to-end encrypted,

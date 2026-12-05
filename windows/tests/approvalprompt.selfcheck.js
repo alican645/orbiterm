@@ -4,7 +4,7 @@
 //   node tests/approvalprompt.selfcheck.js
 const fs = require('fs');
 const path = require('path');
-const { parse } = require('../src/approvalprompt');
+const { parse, geminiWaiting } = require('../src/approvalprompt');
 
 let failed = 0;
 const check = (ok, what) => {
@@ -59,6 +59,59 @@ check(same(edit?.options.map((o) => o.key), ['y', '\x1b']), 'codex edit: only y 
 check(parse(fixture('codex-0.174.0-exec.txt'), 'claude') === null, "codex's menu read as claude: null");
 check(parse(fixture('codex-0.174.0-exec.txt'), 'cursor') === null, 'a tool not checked by hand: null');
 
+// Antigravity: a command, a new file, an edit, in its default mode. Offered: the digits of Yes and No; never 2 or 3 of
+// the command's (always allow, in this conversation or in settings.json).
+for (const name of ['agy-1.5.23-shell.txt', 'agy-1.5.23-shell-2.txt']) {
+  const p = parse(fixture(name), 'agy');
+  check(p?.question === 'Run this command?', `${name}: question`);
+  check(same(p?.options, [O(1, 'Yes', '1'), O(4, 'No', '4')]), `${name}: only Yes (1) and No (4)`);
+  check(same(p?.detail, ['Requesting permission for:', 'touch probe-agy-shell.txt']), `${name}: detail`);
+  check(p && !p.above.includes('Run this command'), `${name}: above leaves the menu out`);
+}
+const agyWrite = parse(fixture('agy-1.5.23-write.txt'), 'agy');
+check(agyWrite?.question === 'Allow creation of this file?', 'agy write: question');
+check(same(agyWrite?.options, [O(1, 'Yes', '1'), O(2, 'No', '2')]), 'agy write: Yes (1) and No (2)');
+check(agyWrite?.detail[agyWrite.detail.length - 1] === '1  +  hi', 'agy write: detail');
+const agyEdit = parse(fixture('agy-1.5.23-edit.txt'), 'agy');
+check(agyEdit?.question === 'Accept this file edit?', 'agy edit: question');
+check(same(agyEdit?.options, [O(1, 'Yes', '1'), O(2, 'No', '2')]), 'agy edit: Yes (1) and No (2)');
+check(agyEdit && !agyEdit.detail.some((l) => l.startsWith('shift+tab')) && !agyEdit.above.includes('shift+tab'),
+  'agy edit: its auto-approve hint is neither detail nor above');
+check(parse(fixture('agy-1.5.23-after-no.txt'), 'agy') === null, 'agy after No: null');
+check(parse(fixture('agy-1.5.23-shell.txt'), 'claude') === null, "agy's menu read as claude: null");
+const agyBase = fixture('agy-1.5.23-shell.txt');
+check(parse(agyBase.split('Run this command?').join('Run these commands?'), 'agy') === null, 'agy: a question not checked by hand: null');
+check(parse(agyBase.split('  ↑/↓ Navigate').join('  Navigate'), 'agy') === null, 'agy: no hint line: null');
+check(same(parse(agyBase.split('> 1. Yes, run command').join('> 1. Yes, run all commands'), 'agy')?.options.map((o) => o.n), [4]),
+  "agy: a Yes not on the list isn't offered");
+
+// Gemini CLI: a command and a file write, untrusted and trusted folder. Offered: 1 (Allow once) and Esc (No, suggest
+// changes); never "Allow for this session" or "Modify with external editor".
+for (const name of ['gemini-0.68.0-shell-untrusted.txt', 'gemini-0.68.0-shell-untrusted-2.txt', 'gemini-0.68.0-shell.txt']) {
+  const p = parse(fixture(name), 'gemini');
+  check(p?.question === 'Allow execution of [Shell]?', `${name}: question`);
+  check(same(p?.options.map((o) => o.label), ['Yes', 'No']) && same(p?.options.map((o) => o.key), ['1', '\x1b']), `${name}: only Yes (1) and No (Esc)`);
+  check(same(p?.detail, ['Shell  touch probe-gemini-shell.txt', 'touch probe-gemini-shell.txt']), `${name}: detail`);
+  check(p && !p.above.includes('Allow execution'), `${name}: above leaves the menu out`);
+  check(geminiWaiting(fixture(name)) === 'Allow execution of [Shell]?', `${name}: waiting`);
+}
+check(same(parse(fixture('gemini-0.68.0-shell.txt'), 'gemini')?.options, [O(1, 'Yes', '1'), O(3, 'No', '\x1b')]),
+  'gemini trusted: Allow for this session (2) left out');
+const gWrite = parse(fixture('gemini-0.68.0-write-untrusted.txt'), 'gemini');
+check(gWrite?.question === 'Apply this change?', 'gemini write: question');
+check(same(gWrite?.options, [O(1, 'Yes', '1'), O(3, 'No', '\x1b')]), 'gemini write: external editor (2) left out');
+check(same(gWrite?.detail, ['WriteFile  Writing to probe-gemini-write.txt', '1 hi']), 'gemini write: detail');
+check(parse(fixture('gemini-0.68.0-after-no.txt'), 'gemini') === null, 'gemini after No: null');
+check(geminiWaiting(fixture('gemini-0.68.0-after-no.txt')) === null, 'gemini after No: not waiting');
+check(parse(fixture('gemini-0.68.0-shell.txt'), 'claude') === null, "gemini's menu read as claude: null");
+check(parse(fixture('claude-2.1.337-bash.txt'), 'gemini') === null, "claude's menu read as gemini: null");
+const gBase = fixture('gemini-0.68.0-shell-untrusted.txt');
+check(parse(`${gBase}\n✦ Done.\n`, 'gemini') === null, 'gemini: a dialog left above newer output: null');
+check(parse(gBase.split('? Shell  touch').join('? WebFetch  touch'), 'gemini') === null, 'gemini: a tool not checked by hand: null');
+check(same(parse(gBase.split('● 1. Allow once     ').join('● 1. Allow always   '), 'gemini')?.options.map((o) => o.label), ['No']),
+  "gemini: an always-allow in place of Allow once isn't offered");
+check(parse(gBase.split('Allow execution of [Shell]?').join('Allow execution of [Shell] '), 'gemini') === null, 'gemini: no question: null');
+
 // Made up: what it must refuse.
 const base = fixture('claude-2.1.337-bash.txt');
 const swap = (a, b) => base.split(a).join(b);
@@ -90,13 +143,21 @@ const trust = [
 check(parse(trust, 'claude') === null, "claude's folder trust dialog: null");
 check(parse('', 'claude') === null, 'an empty screen: null');
 
-// What only this side has. The Mac's own fingerprints of the same fixtures (tests/approval-fingerprints.json, made by
-// ApprovalPrompt.swift): an answer checks the menu by it, so both must hash the same text.
-const fps = JSON.parse(fs.readFileSync(path.join(__dirname, 'approval-fingerprints.json'), 'utf8')).fingerprints;
-for (const [name, fp] of Object.entries(fps)) {
-  const p = parse(fixture(name), name.startsWith('codex') ? 'codex' : 'claude');
+// What only this side has. The Mac's own reading of the same fixtures (tests/approval-fingerprints.json, made by
+// ApprovalPrompt.swift): an answer checks the menu by its fingerprint, so both must hash the same text, and the rest
+// (question, detail, options, above) must be the same too.
+const mac = JSON.parse(fs.readFileSync(path.join(__dirname, 'approval-fingerprints.json'), 'utf8'));
+const kindOf = (name) => ['codex', 'agy', 'gemini'].find((k) => name.startsWith(`${k}-`)) || 'claude';
+check(Object.keys(mac.fingerprints).length === fs.readdirSync(dir).filter((n) => n.endsWith('.txt')).length, 'every fixture has the Mac\'s reading');
+for (const [name, fp] of Object.entries(mac.fingerprints)) {
+  const p = parse(fixture(name), kindOf(name));
   check((p ? p.fingerprint : 'nil') === fp, `${name}: the Mac's fingerprint`);
+  const m = mac.parsed[name];
+  const mine = p && { above: p.above, detail: p.detail, options: p.options.map((o) => ({ key: o.key, label: o.label, n: o.n })), question: p.question };
+  check(same(mine, m && { above: m.above, detail: m.detail, options: m.options.map((o) => ({ key: o.key, label: o.label, n: o.n })), question: m.question }),
+    `${name}: the Mac's question, detail, options and above`);
 }
+for (const [name, q] of Object.entries(mac.geminiWaiting)) check(geminiWaiting(fixture(name)) === q, `${name}: the Mac's waiting`);
 // Rows ending in \r (never from term:screen, which joins with \n): no question ends in "?", so no menu. Fails closed.
 check(parse(base.split('\n').join('\r\n'), 'claude') === null, 'CRLF rows: null');
 
