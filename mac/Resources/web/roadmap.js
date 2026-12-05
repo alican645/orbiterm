@@ -342,6 +342,7 @@ window.Roadmap = (() => {
   const av = (n, s) => `<span class="bld-av${n === 'you' ? ' you' : ''}"${s ? ` style="--s:${s}px"` : ''} aria-hidden="true">${n === 'you' ? esc(T('build.you').slice(0, 1).toUpperCase()) : esc(String(n || '?')[0].toLocaleUpperCase(I18N.locale))}</span>`;
   const nobody = (s) => `<span class="bld-nobody"${s ? ` style="--s:${s}px"` : ''} aria-hidden="true"></span>`;
   const whoName = (it) => (it.team ? 'Atalay' : it.by?.name || T('build.someone'));
+  const hasPr = (it) => !!(it.pr || it.prUrl);
   const prLink = (it) => it.prUrl || (it.pr ? `${REPO}/pull/${it.pr}` : REPO);
 
   const all = () => (B ? [...B.open, ...B.building, ...B.review, ...B.shipped] : []);
@@ -432,7 +433,7 @@ window.Roadmap = (() => {
       m = esc(it.team ? T('build.card.team') : it.day > 0 ? T('build.card.day', { day: it.day, days: it.days }) : T('build.card.pickedToday'));
       who = you ? `${av('you')}<b>${esc(T('build.you'))}</b>` : `${av(whoName(it))}<b>${esc(whoName(it))}</b>`;
     } else if (kind === 'review') {
-      m = esc(T('build.card.pr', { pr: it.pr }));
+      m = esc(it.pr ? T('build.card.pr', { pr: it.pr }) : T('build.card.reviewNoPr'));
       who = you ? `${av('you')}<b>${esc(T('build.you'))}</b>` : `${av(whoName(it))}<b>${esc(whoName(it))}</b>`;
     } else {
       m = esc(it.version ? T('build.card.shippedIn', { version: it.version }) : T('build.card.merged'));
@@ -580,12 +581,12 @@ window.Roadmap = (() => {
       return {
         inner:
           `<div class="bld-person">${av(nm, 36)}<div><b>${esc(by)}</b><small>${esc(it.version ? T('build.shippedSheet.in', { version: it.version }) : T('build.shippedSheet.next'))}</small></div></div>` +
-          `<h4>${esc(T('build.sheet.details'))}</h4><dl class="bld-group"><div><dt>${esc(T(it.version ? 'build.sheet.shippedIn' : 'build.sheet.shipsIn'))}</dt><dd>${esc(it.version || T('build.sheet.nextUpdate'))}</dd></div><div><dt>${esc(T('build.sheet.pr'))}</dt><dd>#${it.pr}</dd></div></dl>`,
-        foot: `<a class="bld-btn big" href="${prLink(it)}" target="_blank" rel="noopener noreferrer">${ICON.gh}${esc(T('build.seePr'))}</a>`,
+          `<h4>${esc(T('build.sheet.details'))}</h4><dl class="bld-group"><div><dt>${esc(T(it.version ? 'build.sheet.shippedIn' : 'build.sheet.shipsIn'))}</dt><dd>${esc(it.version || T('build.sheet.nextUpdate'))}</dd></div>${it.pr ? `<div><dt>${esc(T('build.sheet.pr'))}</dt><dd>#${it.pr}</dd></div>` : ''}</dl>`,
+        foot: hasPr(it) ? `<a class="bld-btn big" href="${prLink(it)}" target="_blank" rel="noopener noreferrer">${ICON.gh}${esc(T('build.seePr'))}</a>` : '',
       };
     }
     const at = kind === 'build' ? 1 : 2;
-    const note = [day(it.grantedAt), kind === 'build' ? T('build.note.prBy', { date: day(it.dueAt) }) : day(it.prAt), it.pr ? T('build.note.pr', { pr: it.pr }) : '', ''];
+    const note = [day(it.grantedAt), kind === 'build' ? T('build.note.prBy', { date: day(it.dueAt) }) : day(it.prAt || it.reviewAt), it.pr ? T('build.note.pr', { pr: it.pr }) : '', ''];
     const merged = it.by?.merges;
     const inner =
       `<div class="bld-person">${av(nm, 36)}<div><b>${esc(it.by ? handle(it.by) : T('build.someone'))}</b><small>${esc(merged ? T('build.person.merged', { count: merged }) : T('build.person.first'))}</small></div></div>` +
@@ -811,20 +812,24 @@ window.Roadmap = (() => {
     );
   }
 
-  // The one loud moment: your task is merged.
+  // The one loud moment: your task is merged. A task Atalay marked shipped by hand has no pull request, so no merge counted
+  // and no Merge Shark came with it: the same moment, without the badge.
   function rewardHTML() {
     const it = find(reward);
     if (!it) return '';
+    const pr = hasPr(it);
     const merges = B.me?.merges || 1;
     const tier = merges >= 25 ? 4 : merges >= 10 ? 3 : merges >= 3 ? 2 : 1;
     const metal = ['', 'bronze', 'silver', 'gold', 'diamond'][tier];
     return (
-      `<div class="bld-scrim"><div class="bld-reward" role="dialog" aria-label="${esc(T('build.reward.aria'))}"><canvas class="bld-fire" aria-hidden="true"></canvas>` +
-      `<p class="bld-lbl">${esc(T('build.reward.label', { id: it.id }))}</p><h2>${esc(it.title)}</h2>` +
-      `<span class="bld-shark">${window.BadgeArt ? BadgeArt.svg('shark', tier, 96) : ''}</span>` +
-      `<div class="bld-badge-name">${esc(T('build.reward.badge', { metal: T(`build.metal.${metal}`) }))}</div>` +
-      `<p>${esc(T('build.reward.body'))}</p>` +
-      `<div class="bld-acts"><a class="bld-btn" href="${prLink(it)}" target="_blank" rel="noopener noreferrer">${esc(T('build.reward.github'))}</a><button class="bld-btn primary" type="button" data-close>${esc(T('build.reward.nice'))}</button></div></div></div>`
+      `<div class="bld-scrim"><div class="bld-reward" role="dialog" aria-label="${esc(T(pr ? 'build.reward.aria' : 'build.reward.shippedAria'))}"><canvas class="bld-fire" aria-hidden="true"></canvas>` +
+      `<p class="bld-lbl">${esc(T(pr ? 'build.reward.label' : 'build.reward.shippedLabel', { id: it.id }))}</p><h2>${esc(it.title)}</h2>` +
+      (pr
+        ? `<span class="bld-shark">${window.BadgeArt ? BadgeArt.svg('shark', tier, 96) : ''}</span>` +
+          `<div class="bld-badge-name">${esc(T('build.reward.badge', { metal: T(`build.metal.${metal}`) }))}</div>`
+        : '') +
+      `<p>${esc(T(pr ? 'build.reward.body' : 'build.reward.shippedBody'))}</p>` +
+      `<div class="bld-acts">${hasPr(it) ? `<a class="bld-btn" href="${prLink(it)}" target="_blank" rel="noopener noreferrer">${esc(T('build.reward.github'))}</a>` : ''}<button class="bld-btn primary" type="button" data-close>${esc(T('build.reward.nice'))}</button></div></div></div>`
     );
   }
 
