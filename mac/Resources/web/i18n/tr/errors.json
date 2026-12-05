@@ -135,5 +135,7 @@
   "already_requested": "İstek zaten gönderildi.",
   "already_member": "Zaten üye.",
   "already_given": "Zaten verildi.",
-  "already_friends": "Zaten arkadaşsınız."
+  "already_friends": "Zaten arkadaşsınız.",
+  "not_admin": "Bunu sadece adminler yapabilir.",
+  "target_admin": "Admin yetkileri başka bir admine işlemez."
 }

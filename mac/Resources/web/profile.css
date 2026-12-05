@@ -528,3 +528,11 @@ svg.ln .dot { fill: currentColor; stroke: none; }
 .pv-vis a.vis-url { text-decoration: none; }
 .pv-vis a.vis-url:hover { text-decoration: underline; }
 .pv-vis :is(button, a):focus-visible, .pv-who:focus-visible, .pv-new button:focus-visible { outline: 2px solid var(--accent-pale); outline-offset: 2px; }
+
+/* Admin powers (profile.js adminViewHTML): only an admin sees it. Plain on purpose: the admin look is Atalay's to design. */
+.pv-admin { margin-top: 0.75rem; padding: 0.625rem 0.75rem; border: 1px dashed var(--line); border-radius: 6px; font: 12px/18px var(--font-sans); color: var(--mid, var(--hi)); }
+.pv-admin h3, .pv-admin h4 { margin: 0 0 0.25rem; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--hi); }
+.pv-admin h4 { margin-top: 0.5rem; }
+.pv-admin p { margin: 0 0 0.25rem; }
+.pv-admin ul { margin: 0; padding-left: 1rem; }
+.pv-curb-pop select { height: 2rem; padding: 0 0.375rem; border: 1px solid var(--line); border-radius: 4px; background: rgba(0, 0, 0, 0.35); color: var(--hi); font: 13px/18px var(--font-sans); }
