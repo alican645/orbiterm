@@ -6,6 +6,14 @@ const {
   app, BaseWindow, BrowserWindow, WebContentsView, webContents, ipcMain, dialog, Menu, shell, screen, powerMonitor, nativeTheme, net,
   clipboard, ClipboardItem, nativeImage, safeStorage, protocol, session,
 } = require('electron');
+// node-pty ends a terminal running in the app by forking its conpty_console_list_agent with process.execPath (this
+// Orbiterm.exe) and ELECTRON_RUN_AS_NODE. The release's runAsNode fuse is off, so that copy started as a whole second app:
+// at a quit it outlived the app (an update's installer then met it holding the install's files, or it took over as a
+// half-started Orbiterm). It goes at once, before anything else; node-pty falls back to the shell's own pid in 5 s.
+if (process.argv.some((a) => /conpty_console_list_agent(\.js)?$/.test(a))) {
+  app.exit(0);
+  return;
+}
 // A dialog open on a window is counted on it (`dialogsOpen`), so Ctrl+R doesn't load a page from under a question or a file picker.
 for (const name of ['showMessageBox', 'showOpenDialog', 'showSaveDialog']) {
   const real = dialog[name].bind(dialog);
@@ -5304,7 +5312,20 @@ const updates = (() => {
     busy = 'restarting…';
     overdue = overdueForce;
     pushCloud();
-    setImmediate(() => autoUpdater.quitAndInstall(true, true));
+    setImmediate(async () => {
+      // The installer starts the moment quitAndInstall is called, and ends whatever still runs from the app's folder 1.3 s
+      // later: so the app is done first (files and notes saved, a worktree's job finished, the terminals running in it
+      // ended), and the quit that follows has nothing more to wait for. A half-closed app the installer met used to leave
+      // the install half new (its files in use), the guard locked and the terminals gone until a reboot.
+      await quitForUpdate();
+      try {
+        autoUpdater.quitAndInstall(true, true);
+      } catch (e) {
+        console.error('update: install:', e.message);
+      }
+      // An installer that didn't start leaves the app with nothing running: it goes, rather than stay on half closed.
+      setTimeout(() => app.exit(0), 10_000);
+    });
   };
   if (usable) {
     autoUpdater.autoDownload = true;
@@ -6146,6 +6167,8 @@ let quitting = false;
 // The app started again while it runs: its arguments (as that launch had them, requestSingleInstanceLock's data) are
 // done here, else the dashboard comes to the front, as the Dock brings it back on the Mac.
 app.on('second-instance', (_e, argv, cwd, data) => {
+  // A launch while this one is quitting (an update's restart, say) doesn't bring back windows its parts already left.
+  if (quitting) return;
   const args = data && Array.isArray(data.argv) ? data.argv.map(String) : argv;
   if (!launchArgs(args, data && typeof data.cwd === 'string' ? data.cwd : cwd)) showDashboard();
 });
@@ -6381,7 +6404,18 @@ app.on('before-quit', (e) => {
   leave();
 });
 
-// Quitting for good: the chats running in the session host go on, the parts stop.
+// An update's restart (updates.install): what a quit waits for, done before the installer starts. The session host's
+// chats go on, as at any quit (its program is outside the app's folder).
+async function quitForUpdate() {
+  const until = Date.now() + 180_000;
+  while (worktreeShip.running() && Date.now() < until) await new Promise((r) => setTimeout(r, 250));
+  const wc = !PROBE && pageOf(dashView);
+  if (wc) await flushPages(wc);
+  await leave();
+}
+
+// Quitting for good: the chats running in the session host go on, the parts stop. Resolves once the terminals running
+// in the app have ended (3 s at most).
 function leave() {
   // A layout change of the last second is written before the windows go.
   if (layoutTimer) writeLayout();
@@ -6391,10 +6425,11 @@ function leave() {
   mascot.stop();
   mcp.stop();
   remote.stop();
-  terminals.detachAll();
+  const ended = terminals.detachAll();
   engine.stop();
   runaways.stop();
   cloud.stop();
+  return ended;
 }
 
 app.on('window-all-closed', () => {
