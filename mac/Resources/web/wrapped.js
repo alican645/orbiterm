@@ -121,9 +121,13 @@ window.Wrapped = (() => {
   }
 
   // ---------- music: synthesized, one loop for everyone, so it costs nothing per user ----------
+  // The loop is now the fallback: a recorded track (orbited-music.js) plays under the synthesized cues when it loads.
   const Music = (() => {
     let ac = null, bus, master, an, delay, noiseBuf, timer = null, nextT = 0, step = 0, muted = false, lvl = 0, data;
     let L = { pad: 1 };
+    // The track: a promise of its decoded buffer (null when there is none), and its source while the story plays.
+    let bedP = null, bedSrc = null, useBed = false;
+    const BED_VOL = 0.5;
     const BPM = 100, STEP = 60 / BPM / 4;
     const CH = [[57, 60, 64, 67, 71], [53, 57, 60, 64, 69], [48, 55, 60, 64, 67], [55, 59, 62, 67, 71]];
     const hz = (n) => 440 * Math.pow(2, (n - 69) / 12);
@@ -165,6 +169,7 @@ window.Wrapped = (() => {
       o.connect(g); g.connect(bus); o.start(t); o.stop(t + 0.4);
     }
     function play(s, t) {
+      if (useBed) return; // the track plays instead of the loop
       const ch = CH[Math.floor(s / 16) % 4], pos = s % 16;
       if (pos === 0 && L.pad) pad(ch, t, STEP * 16);
       if (L.kick && pos % 4 === 0) kick(t);
@@ -173,10 +178,43 @@ window.Wrapped = (() => {
       if (L.arp && pos % 2 === 0) { const g = osc('triangle', hz(ch[(s / 2) % ch.length | 0] + 12), t, 0.22, 0.055, 0.003); g.connect(delay); }
     }
     function sched() { while (nextT < ac.currentTime + 0.15) { play(step, nextT); nextT += STEP; step++; } }
+    // The track's bytes come in a script (orbited-music.js, loaded on first use: a page from the app's folder can't fetch a
+    // file) and are decoded by a context of their own (a buffer plays in any context; the renderer's is offline and made
+    // later). Decoded once, kept.
+    function loadBed() {
+      return (bedP = bedP || new Promise((ok) => {
+        if (window.__ORBITED_MUSIC) return ok();
+        const s = document.createElement('script');
+        s.src = 'orbited-music.js';
+        s.onload = s.onerror = () => ok();
+        document.head.append(s);
+      }).then(() => {
+        const b64 = window.__ORBITED_MUSIC;
+        if (!b64) return null;
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        return new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes.buffer);
+      }).catch((err) => { console.error('Orbited: no music track', err); return null; }));
+    }
+    function startBed(buf) {
+      stopBed();
+      const src = ac.createBufferSource(), g = ac.createGain(), t = ac.currentTime + 0.05;
+      src.buffer = buf;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(BED_VOL, t + 1.2);
+      src.connect(g); g.connect(master); src.start(t);
+      bedSrc = src;
+    }
+    function stopBed() { if (bedSrc) { try { bedSrc.stop(); } catch {} bedSrc = null; } }
     return {
-      start() { init(); ac.resume(); nextT = ac.currentTime + 0.08; step = 0; clearInterval(timer); timer = setInterval(sched, 25); },
+      start() {
+        init(); ac.resume(); nextT = ac.currentTime + 0.08; step = 0; clearInterval(timer); timer = setInterval(sched, 25);
+        // The track from its start once it's decoded (usually while the start screen waited); the loop until then, or for good.
+        useBed = false; stopBed();
+        loadBed().then((buf) => { if (!buf || !timer) return; useBed = true; startBed(buf); });
+      },
       // The story closed: the loop stops and the audio sleeps until the next start.
-      stop() { clearInterval(timer); timer = null; if (ac) ac.suspend(); },
+      stop() { clearInterval(timer); timer = null; stopBed(); if (ac) ac.suspend(); },
+      /** Loads and decodes the track ahead (a promise; the renderer waits for it). */
+      preload: () => loadBed(),
       muted: () => muted,
       layers(o) { L = o; },
       fx(name) {
@@ -1000,6 +1038,7 @@ window.Wrapped = (() => {
     if (!live || !live.data || isOpen || vOpen) return;
     build();
     D = live.data; CARDS = buildCards(D);
+    Music.preload(); // decoded while the start screen waits for the click
     barsEl.innerHTML = CARDS.map(() => '<div class="wr-bar"><i></i></div>').join('');
     const s = D.season;
     E.year.textContent = live.season || (s && s.end ? s.end.slice(0, 4) : '');
@@ -1475,5 +1514,5 @@ window.Wrapped = (() => {
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 
-  return { open, close: closeAny, check, place, isOpen: () => isOpen || vOpen };
+  return { open, close: closeAny, check, place, isOpen: () => isOpen || vOpen, musicReady: () => Music.preload() };
 })();
