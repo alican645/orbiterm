@@ -632,18 +632,8 @@ extension McpTools {
         }
         // A prompt just sent: its answer (or a dialog it raised) may not show yet. Wait until the AI has worked on it.
         guard McpShared.shared.promptGate(t.brief.id) else { return ("A prompt was just sent to this session. Use wait_for_update first.", 0) }
-        // The AI itself must be what's in front on its terminal: when it quit, the session's shell stays (…; exec shell -il).
-        guard let shell = Detached.shellPid(t.screen), let front = Proc.foregroundGroup(shell), front != shell else {
-            return ("The AI isn't running in front of this session (only a shell is). Nothing was typed.", 0)
-        }
-        let isAI: Bool
-        switch t.kind {
-        case "claude": isAI = Proc.isClaude(front)
-        case "codex": isAI = Proc.otherAI(front) == "Codex"
-        case "cursor": isAI = Proc.otherAI(front) == "Cursor"
-        default: isAI = Proc.otherAI(front) == "Antigravity"
-        }
-        guard isAI else { return ("The AI isn't running in front of this session (something else is). Nothing was typed.", 0) }
+        let ai = aiFront(t)
+        guard let front = ai.front else { return (ai.why, 0) }
         let screen = screenText(t)
         guard let screen else { return ("This session's terminal can't be read, so it can't be checked. Nothing was typed.", 0) }
         if let why = bypassing(front, t, screen: screen) { return ("This session may run with permissions bypassed (\(why)). Typing into it from here is off.", 0) }
@@ -660,6 +650,56 @@ extension McpTools {
     }
 
     static func sendBlock(_ t: Target) -> String? { check(t).why }
+
+    /// The process in front of the session when it's the AI itself, or why not: when it quit, the session's shell stays
+    /// (…; exec shell -il), and then nothing typed may reach it.
+    private static func aiFront(_ t: Target) -> (front: Int32?, why: String?) {
+        guard let shell = Detached.shellPid(t.screen), let front = Proc.foregroundGroup(shell), front != shell else {
+            return (nil, "The AI isn't running in front of this session (only a shell is). Nothing was typed.")
+        }
+        let isAI: Bool
+        switch t.kind {
+        case "claude": isAI = Proc.isClaude(front)
+        case "codex": isAI = Proc.otherAI(front) == "Codex"
+        case "cursor": isAI = Proc.otherAI(front) == "Cursor"
+        default: isAI = Proc.otherAI(front) == "Antigravity"
+        }
+        return isAI ? (front, nil) : (nil, "The AI isn't running in front of this session (something else is). Nothing was typed.")
+    }
+
+    // MARK: approvals answered from the web (RemoteControl.swift)
+
+    /// The approval a waiting session shows, when the web may answer it: Claude Code or Codex (the tools whose keys were
+    /// checked by hand: ApprovalPrompt), the AI in front of its own session, its permissions not bypassed. With the
+    /// session's statusSince, which an answer must still find. On the main thread (offers are made there).
+    @MainActor static func approvalOffer(_ sid: String) -> (prompt: ApprovalPrompt, since: Double)? {
+        guard let t = targets().first(where: { $0.brief.id == sid }), t.brief.status == "waiting", t.kind == "claude" || t.kind == "codex",
+              let screen = MainWindowController.shared?.terminalText(session: t.screen),
+              let p = ApprovalPrompt.parse(screen, kind: t.kind),
+              let front = aiFront(t).front, bypassing(front, t, screen: p.above) == nil
+        else { return nil }
+        return (p, t.brief.statusSince)
+    }
+
+    /// An answer from the web: `option`'s key into session `sid`, only when everything still holds that held when the
+    /// offer was made: the session waits since the same moment, the same menu is on its screen with that option in it,
+    /// the AI is in front, its permissions aren't bypassed. Nil when the key went in and the menu went away; otherwise why
+    /// not (nothing was pressed, unless it says so). Not on the main thread (it reads the screen there, and waits).
+    static func answerFromWeb(_ sid: String, since: Double, fingerprint: String, option: ApprovalPrompt.Option) -> String? {
+        guard let t = targets().first(where: { $0.brief.id == sid }) else { return "That session is gone. Nothing was pressed." }
+        guard t.brief.status == "waiting", t.brief.statusSince == since else { return "The session isn't waiting for that approval any more. Nothing was pressed." }
+        let ai = aiFront(t)
+        guard let front = ai.front else { return ai.why?.replacingOccurrences(of: "typed", with: "pressed") }
+        guard let screen = screenText(t), let p = ApprovalPrompt.parse(screen, kind: t.kind), p.fingerprint == fingerprint, p.options.contains(option)
+        else { return "The approval on the screen changed. Nothing was pressed." }
+        if let why = bypassing(front, t, screen: p.above) { return "This session may run with permissions bypassed (\(why)). Nothing was pressed." }
+        guard stuff(t.screen, option.key) else { return "Couldn't press the key. Nothing was pressed." }
+        for _ in 0 ..< 8 {
+            Thread.sleep(forTimeInterval: 0.25)
+            if screenText(t).flatMap({ ApprovalPrompt.parse($0, kind: t.kind) })?.fingerprint != fingerprint { return nil }
+        }
+        return "Pressed \(option.label), but the menu still shows."
+    }
 
     /// Whether the AI (or what it launched from) runs with its permission checks off, or might: the reason, nil when it surely doesn't.
     private static func bypassing(_ pid: Int32, _ t: Target, screen: String) -> String? {

@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         engine.start()
         McpHub.shared.onChange = { [weak self] in self?.controller.pushMcp() }
+        RemoteControl.shared.onChange = { [weak self] in self?.controller.pushRemote() }
         McpHub.shared.start()
         controller.restoreSessions()
         HangWatchdog.shared.start()

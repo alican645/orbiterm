@@ -134,6 +134,7 @@ final class Cloud {
             }
             onChange?(state)
             Social.shared.sync(state)
+            RemoteControl.shared.sync(state)
             // A build newer than the one on offer before (or the first one this launch): the "update available" notice.
             if let u = state.update, u.build != oldValue.update?.build { MessagePanel.notices.announce(update: u) }
         }
