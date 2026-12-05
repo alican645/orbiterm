@@ -23,6 +23,7 @@ const path = require('path');
 const { performance } = require('perf_hooks');
 const { redactMore, wrap, envelopeNote, clip } = require('./mcpshared');
 const { createCodexHooks } = require('./codexhooks');
+const approvalPrompt = require('./approvalprompt');
 
 const MODES = ['off', 'watch', 'write'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -370,6 +371,8 @@ function createMcp(deps) {
   const { settings, engine, terminals, which, source } = deps;
   const tag = /^[a-z]?$/.test(deps.tag || '') ? deps.tag || '' : 's';
   let notesAccess = typeof deps.notesAccess === 'function' ? deps.notesAccess : () => false;
+  // The web remote control (remotecontrol.js) reads the processes in front of a session too, through the same server.
+  let remoteAccess = () => false;
   // One pipe, token and list per build (the Mac's McpPaths.tag: atl, atls, atld), and per user (the pipe's name has its SID).
   const KEY = `atl${tag}`;
   // The token, the tools list and the audit log: in the app's own data folder, the same for every build and profile,
@@ -776,13 +779,8 @@ function createMcp(deps) {
     }
     // A prompt just sent: its answer (or a dialog it raised) may not show yet. Wait until the AI has worked on it.
     if (!promptGate(cur.id)) return { why: 'A prompt was just sent to this session. Use wait_for_update first.', front: '' };
-    // The AI itself must be what's in front on its terminal: when it quit, the session's shell stays.
-    const shellId = shellPid(cur.screen);
-    const list = shellId ? await procs([shellId]) : null;
-    if (!list) return { why: "This session's processes can't be read, so it can't be checked. Nothing was typed.", front: '' };
-    const f = frontOf(list, shellId, cur.brief.pid);
-    if (!f.front) return { why: "The AI isn't running in front of this session (only a shell is). Nothing was typed.", front: '' };
-    if (!f.ai) return { why: "The AI isn't running in front of this session (something else is). Nothing was typed.", front: '' };
+    const { list, shellId, f, why: notFront } = await aiFront(cur);
+    if (notFront) return { why: notFront, front: '' };
     const screen = await screenText(cur.screen);
     if (screen == null) return { why: "This session's terminal can't be read, so it can't be checked. Nothing was typed.", front: '' };
     const why = await bypassing(list, shellId, f, cur, screen);
@@ -796,6 +794,66 @@ function createMcp(deps) {
     } else if (input.kind === 'bash') return { why: 'The input is in bash mode (!). Nothing was typed.', front: '' };
     else if (input.kind === 'unknown') return { why: "The AI's input box can't be found on the screen. Nothing was typed.", front: '' };
     return { why: null, front: `${f.front}:${f.started}` };
+  }
+
+  /**
+   * The AI itself must be what's in front on its terminal: when it quit, the session's shell stays, and then nothing typed
+   * may reach it. { list, shellId, f } when it is, { why } when not (the Mac's aiFront).
+   */
+  async function aiFront(t) {
+    const shellId = shellPid(t.screen);
+    const list = shellId ? await procs([shellId]) : null;
+    if (!list) return { why: "This session's processes can't be read, so it can't be checked. Nothing was typed." };
+    const f = frontOf(list, shellId, t.brief.pid);
+    if (!f.front) return { why: "The AI isn't running in front of this session (only a shell is). Nothing was typed." };
+    if (!f.ai) return { why: "The AI isn't running in front of this session (something else is). Nothing was typed." };
+    return { list, shellId, f, why: null };
+  }
+
+  // ----- approvals answered from the web (remotecontrol.js; the Mac's McpTools.approvalOffer and answerFromWeb) -----
+
+  /**
+   * The approval a waiting session shows, when the web may answer it: Claude Code or Codex (the tools whose keys were
+   * checked by hand: approvalprompt.js), the AI in front of its own session, its permissions not bypassed. With the
+   * session's statusSince, which an answer must still find: { prompt, since }, or null.
+   */
+  async function approvalOffer(sid) {
+    const t = find(sid);
+    if (!t || t.brief.status !== 'waiting' || (t.kind !== 'claude' && t.kind !== 'codex')) return null;
+    const screen = await screenText(t.screen);
+    const p = screen == null ? null : approvalPrompt.parse(screen, t.kind);
+    if (!p) return null;
+    const a = await aiFront(t);
+    if (a.why || (await bypassing(a.list, a.shellId, a.f, t, p.above))) return null;
+    return { prompt: p, since: t.brief.statusSince };
+  }
+
+  /**
+   * An answer from the web: `option`'s key into session `sid`, only when everything still holds that held when the offer
+   * was made: the session waits since the same moment, the same menu is on its screen with that option in it, the AI is
+   * in front, its permissions aren't bypassed. Null when the key went in and the menu went away; otherwise why not
+   * (nothing was pressed, unless it says so).
+   */
+  async function answerFromWeb(sid, since, fingerprint, option) {
+    const t = find(sid);
+    if (!t) return 'That session is gone. Nothing was pressed.';
+    if (t.brief.status !== 'waiting' || t.brief.statusSince !== since) return "The session isn't waiting for that approval any more. Nothing was pressed.";
+    const a = await aiFront(t);
+    if (a.why) return a.why.replace('typed', 'pressed');
+    const screen = await screenText(t.screen);
+    const p = screen == null ? null : approvalPrompt.parse(screen, t.kind);
+    if (!p || p.fingerprint !== fingerprint || !p.options.some((o) => o.n === option.n && o.key === option.key && o.label === option.label)) {
+      return 'The approval on the screen changed. Nothing was pressed.';
+    }
+    const why = await bypassing(a.list, a.shellId, a.f, t, p.above);
+    if (why) return `This session may run with permissions bypassed (${why}). Nothing was pressed.`;
+    if (!stuff(t.screen, option.key)) return "Couldn't press the key. Nothing was pressed.";
+    for (let i = 0; i < 8; i++) {
+      await sleep(250);
+      const now = await screenText(t.screen);
+      if ((now == null ? null : approvalPrompt.parse(now, t.kind))?.fingerprint !== fingerprint) return null;
+    }
+    return `Pressed ${option.label}, but the menu still shows.`;
   }
 
   /**
@@ -1223,7 +1281,7 @@ function createMcp(deps) {
 
   // ---------- on or off, the tray, the page (the Mac's McpHub) ----------
   let wantedChain = Promise.resolve();
-  /** The pipe is open while either the Claude access or the notes' tools are on, and closed the moment both are off. */
+  /** The pipe is open while the Claude access, the notes' tools or the web remote control is on (the last two offer no session tools through it: remotecontrol.js only reads processes), and closed the moment all are off. */
   function refresh() {
     wantedChain = wantedChain.then(refreshNow, refreshNow);
     return wantedChain;
@@ -1233,7 +1291,7 @@ function createMcp(deps) {
     if (quitting || !started) return;
     let notes = false;
     try {
-      notes = notesAccess() === true;
+      notes = notesAccess() === true || remoteAccess() === true;
     } catch {}
     if (mode !== 'off' || notes) {
       if (server) return;
@@ -1554,6 +1612,14 @@ function createMcp(deps) {
     serverName,
     refresh,
     askFromApp,
+    approvalOffer,
+    answerFromWeb,
+    /** The terminal (its tab id) of an AI session this app runs, or null (remotecontrol.js's live terminal). */
+    tabOf: (sid) => find(sid)?.screen || null,
+    /** remotecontrol.js's switch: while it says so, the server that reads the processes stays up (as for the notes). */
+    setRemoteAccess(fn) {
+      if (typeof fn === 'function') remoteAccess = fn;
+    },
     mode: () => mode,
     update,
     handle,

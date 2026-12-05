@@ -117,6 +117,7 @@ const { createAcctWindow } = require('./acctwin');
 const { createCodexHooks } = require('./codexhooks');
 const { createCursorHooks } = require('./cursorhooks');
 const { createMcp } = require('./mcp');
+const { createRemoteControl } = require('./remotecontrol');
 const { createNotesStore } = require('./notesstore');
 const { createAttachments } = require('./attachments');
 const { createNotesSync } = require('./notessync');
@@ -290,7 +291,11 @@ const savers = createSavers({
 const keptWins = new Set();
 const terminals = createTerminals({
   extraPath: savers.binDir,
-  onData: (id, data) => send(chats.get(id)?.page, 'term:data', data),
+  onData: (id, data) => {
+    send(chats.get(id)?.page, 'term:data', data);
+    // A terminal watched from the web is drawn again soon (remotecontrol.js).
+    remote.output(id);
+  },
   onExit(id) {
     const c = chats.get(id);
     if (c) {
@@ -462,8 +467,9 @@ const engine = createEngine({
     pushChats();
     discord.update(engine.live());
     mascot.updateSessions(engine.live());
-    // The local MCP server's sessions (the Mac's McpHub.update).
+    // The local MCP server's sessions (the Mac's McpHub.update), and the web remote control's.
     mcp.update(engine.live());
+    remote.update(engine.live());
   },
   onEvents(json) {
     toDash(`events(${json})`);
@@ -609,6 +615,7 @@ const cloud = createCloud({
     pushCloud();
     if (state && state.xp) toNotices(`xp(${JSON.stringify(state.xp)})`);
     discord.refresh();
+    remote.sync(state);
   },
   onSocial(text) {
     toDash(`social(${text})`);
@@ -948,6 +955,23 @@ const mcp = createMcp({
   push: (json) => toDash(`mcp(${json})`),
   // Asked only once the app runs (start, refresh), after notesAI is made.
   notesAccess: () => notesAI.access(),
+});
+
+// Remote control from the web (remotecontrol.js, the Mac's RemoteControl.swift): Settings › Privacy turns it on (asked
+// natively); a browser paired with this PC sees its AI sessions on remote.orbiterm.dev/remote/, end-to-end encrypted,
+// answers their approvals and watches their terminals read only. The site is an origin of its own (no other page of
+// orbiterm.dev shares its keys): remote.orbiterm.dev, remote-staging.orbiterm.dev for the staging build, or (a run from
+// the sources and the staging build only, as for the API) ORBITERM_WEB_URL.
+const remote = createRemoteControl({
+  settings, dataDir: app.getPath('userData'), safeStorage, apiBase: API_BASE, ipcMain,
+  site: String(((!RELEASE || STAGING) && process.env.ORBITERM_WEB_URL)
+    || (STAGING ? 'https://remote-staging.orbiterm.dev' : 'https://remote.orbiterm.dev')).replace(/\/+$/, ''),
+  ticket: () => cloud.remoteTicket(),
+  WebSocket: globalThis.WebSocket,
+  mcp,
+  page: (id) => pageOf(chats.get(id)?.page),
+  parentWindow: () => dash,
+  push: (json) => toDash(`remote(${json})`),
 });
 
 // ---------- a worktree's next step: Create PR, Merge, Delete (gitship.js, worktreeship.js; the Mac's WorktreeShip) ----------
@@ -2148,6 +2172,7 @@ function handleRadar(msg) {
       pushPower(true);
       pushDiscord();
       mcp.push();
+      toDash(`remote(${remote.json()})`);
       // The socket stays open through a reload, so the `hello` it sent at connect is replayed: the modules that load their
       // data on it (attack, community, notes, social) refresh.
       {
@@ -5573,6 +5598,11 @@ ipcMain.handle('atl:post', async (e, name, body) => {
         setTimeout(() => accounts.syncMcp(), 500);
         return answer;
       }
+      // Settings › Privacy's remote control from the web (remotecontrol.js, the Mac's RemotePageBridge): the dashboard's page
+      // only, and it only asks (turning it on is asked natively).
+      case 'remote':
+        if (e.sender !== pageOf(dashView)) throw new Error('not this page');
+        return await remote.handle(body);
       // Settings > Claude's accounts and the top bar's limits popover (claudeaccounts.js, the Mac's ClaudeAccountsBridge): the
       // dashboard's page only. It adds an account, opens Claude's own sign-in in a terminal, renames, recolours and removes;
       // it never switches one, and no token passes it.
@@ -6179,6 +6209,11 @@ app.whenReady().then(() => {
   // What was on stays on: the pipe opens again and the tray shows it (the Mac's McpHub.start).
   if (!PROBE) mcp.start();
   cloud.start();
+  // What was on stays on: its keys read, and its socket open once Cloud says this PC is signed in.
+  if (!PROBE) {
+    remote.start();
+    remote.sync(cloud.json());
+  }
   runaways.start();
   // The corner's notices can cover the screen (a level-up): never during a development check.
   if (!PROBE) {
@@ -6321,6 +6356,7 @@ function leave() {
   cleanup.quitting();
   mascot.stop();
   mcp.stop();
+  remote.stop();
   terminals.detachAll();
   engine.stop();
   runaways.stop();

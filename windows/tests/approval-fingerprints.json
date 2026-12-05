@@ -1,0 +1,12 @@
+{
+  "fingerprints" : {
+    "claude-2.1.337-after-no.txt" : "nil",
+    "claude-2.1.337-bash.txt" : "e428db5c23d5c50fcadeedea30597a75b71546006a00cbd907d7d060ffcb244e",
+    "claude-2.1.337-write-112.txt" : "9ff5f531b4186daab42d52aa64b6e47b01e322be1c44b8c2d632801b6e3b827e",
+    "claude-2.1.337-write.txt" : "718d068ae53bb855aaeb4f48d7427579ee13f91a023f1818def22a1e4ffc4d38",
+    "codex-0.174.0-edit.txt" : "d38992e3be58b37a51da368bffbd92fbb7db26f93c910d0ab8aefec3af273105",
+    "codex-0.174.0-exec-2.txt" : "cd7b289e6f929ee1ca4e81c20163c282076ad319d8c3da1a4b60d68c53de30e4",
+    "codex-0.174.0-exec.txt" : "c4038761d69e04ce529444344567ba896beb3796c9cd1c5dbb6513dec6053f4e"
+  },
+  "source" : "ApprovalPrompt.swift (fingerprint of each fixture, kind from its name)"
+}
