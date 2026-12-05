@@ -5,6 +5,7 @@
 # first (scripts/rotate-key.sh), so every release has a key of its own; ATALAY_CLIENT_KEY_LABEL names it.
 #   scripts/client-key.sh                                        production
 #   ATALAY_API_URL=http://127.0.0.1:4800 scripts/client-key.sh   the local API, with ~/.atalay-terminal/client-key-staging
+#   ATALAY_API_URL=https://api-staging.orbiterm.dev ATALAY_ADMIN_TOKEN=… scripts/client-key.sh   the shared staging API, the same file
 # A key that leaked: retire it (DELETE /v1/admin/client-keys/<id>), delete the file and release again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -21,6 +22,13 @@ fi
 
 FILE="$HOME/.atalay-terminal/client-key"
 [ $LOCAL = 1 ] && FILE="$FILE-staging"
+# The shared staging API: the staging build's key, and its gate's access key on every call (src/gate.ts).
+ACCESS=""
+if [ "$API" = https://api-staging.orbiterm.dev ]; then
+  FILE="$FILE-staging"
+  ACCESS="$(cat ~/.atalay-terminal/staging-access-key 2>/dev/null || true)"
+  [ -n "$ACCESS" ] || { echo "no ~/.atalay-terminal/staging-access-key for $API" >&2; exit 1; }
+fi
 FILE="${ATALAY_CLIENT_KEY_FILE:-$FILE}"
 if [ ! -f "$FILE" ]; then
   mkdir -p "$(dirname "$FILE")"
@@ -29,7 +37,7 @@ fi
 ID=$(cut -d: -f1 "$FILE")
 
 # The key and the admin token go through stdin and a file descriptor, not the command line (others can read arguments).
-auth() { printf 'authorization: Bearer %s\n' "$TOKEN"; }
+auth() { printf 'authorization: Bearer %s\n' "$TOKEN"; [ -z "$ACCESS" ] || printf 'x-orbiterm-access: %s\n' "$ACCESS"; }
 python3 - "$FILE" "${ATALAY_CLIENT_KEY_LABEL:-$(hostname -s) $(date +%F)}" "${ATALAY_CLIENT_KEY_PLATFORM:-mac}" <<'PY' |
 import json, sys
 kid, secret = open(sys.argv[1]).read().strip().split(':')
