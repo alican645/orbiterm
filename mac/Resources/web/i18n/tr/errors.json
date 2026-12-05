@@ -134,5 +134,8 @@
   "already_requested": "İstek zaten gönderildi.",
   "already_member": "Zaten üye.",
   "already_given": "Zaten verildi.",
-  "already_friends": "Zaten arkadaşsınız."
+  "already_friends": "Zaten arkadaşsınız.",
+  "name_reserved": "Bu ad ayrılmış. İçinde \"admin\", \"mod\" ya da \"orbiterm\" geçen adlar alınamaz.",
+  "not_admin": "Bunu sadece adminler yapabilir.",
+  "target_admin": "Admin yetkileri başka bir admine işlemez."
 }

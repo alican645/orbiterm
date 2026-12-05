@@ -133,7 +133,7 @@ window.Cloud = (() => {
     shownError = s.updateError;
     // A name picked offline that the API refused once it was back.
     if (s.nameError && s.nameError !== shownNameError) {
-      toast(s.nameError === 'name_full' ? t('cloud.name.fullSaved') : t('cloud.name.saveFailed'));
+      toast(s.nameError === 'name_full' ? t('cloud.name.fullSaved') : s.nameError === 'name_reserved' ? t('errors.name_reserved') : t('cloud.name.saveFailed'));
     }
     shownNameError = s.nameError;
     // The welcome until there's a name: a token taken to sign in with (the welcome's "begin") has none yet.

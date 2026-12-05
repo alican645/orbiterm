@@ -216,10 +216,15 @@ window.Social = (() => {
       case 'status':
         S.me.status = ev.status;
         break;
+      // Your rocket ban, slow mode or given shield (adminpowers.ts) changed: attack.js dims the buttons with it.
+      case 'attack_curbs':
+        S.me.curbs = ev.curbs || {};
+        break;
       // A friend's spaceship-attack switch or shield changed (or yours: your shield; attack.js greys the buttons).
       case 'attack_state': {
         if (ev.id === S.me.id) {
           if ('shieldUntil' in ev) S.me.shieldUntil = ev.shieldUntil;
+          if ('adminShield' in ev) S.me.adminShield = !!ev.adminShield;
           break;
         }
         const f = friend(ev.id);
@@ -227,6 +232,9 @@ window.Social = (() => {
         f.attack = { ...(f.attack || {}) };
         if ('off' in ev) f.attack.off = !!ev.off;
         if ('shieldUntil' in ev) f.attack.shieldUntil = ev.shieldUntil;
+        // Admin powers (the API's adminpowers.ts): their own admin shield, or a shield an admin gave them.
+        if ('adminShield' in ev) f.attack.adminShield = !!ev.adminShield;
+        if ('shieldGiven' in ev) f.attack.shieldGiven = ev.shieldGiven;
         // Your right to fire back at them (they fired at you): given, used up, or given back by a cancel (attack.ts).
         if ('revengeUntil' in ev) f.attack.revengeUntil = ev.revengeUntil;
         // Your cooldown on them: cleared (staging's reset) or the longer one after you cancelled (attack.ts).
@@ -429,6 +437,19 @@ window.Social = (() => {
     // What you call a friend: the nickname you gave them (as on Steam), else their name#tag.
     label: (p) => (p && friend(p.id)?.nick) || handle(p),
     nick: (id) => friend(id)?.nick || null,
+    // Admin powers (the API checks devices.is_admin on each; `me.admin` only shows the buttons): a rocket ban, slow mode or
+    // shield on someone for `minutes`, lifting one, and your own admin shield.
+    isAdmin: () => !!(S && S.me && S.me.admin),
+    adminCurb: (id, body) => api('POST', `v1/social/admin/users/${id}/curbs`, body),
+    adminLift: (id, kind) => api('DELETE', `v1/social/admin/users/${id}/curbs/${kind}`),
+    setAdminShield: (on) =>
+      api('PUT', 'v1/social/admin/shield', { on: !!on }).then((r) => {
+        if (!r.error && S) {
+          S.me.adminShield = !!r.adminShield;
+          emit({ type: 'prefs' });
+        }
+        return r;
+      }),
     setNick: (id, nick) =>
       api('PUT', `v1/friends/${id}/nickname`, { nick }).then((r) => {
         if (!r.error) event({ type: 'nickname', id, nick: r.nick });

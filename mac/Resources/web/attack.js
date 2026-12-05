@@ -133,6 +133,11 @@ window.Attack = (() => {
       // Your ORB (CONTRACT v3): not enough for the price (`funds`), or the friend was hit as often as allowed today (`target_daily_max`).
       funds: { label: () => t('attack.blocked.funds'), tip: (n, tm, o) => t('attack.blocked.funds.tip', { price: orbT(o.attackPrice), balance: orbT(o.balance) }) },
       target_daily_max: { label: (tm) => t('attack.blocked.max', { time: tm }), tip: (n, tm, o) => t('attack.blocked.max.tip', { name: n, n: o.hitsPerDayMax || 3, time: tm }) },
+      // Admin powers (the API's adminpowers.ts): an admin banned you from firing (`banned`, its reason in the tip), an admin has
+      // their own shield on (`admin_shield`), or an admin gave this friend a shield (`shield_given`).
+      banned: { label: (tm) => t('attack.blocked.banned', { time: tm }), tip: (n, tm) => { const b = myCurb('ban'); return t('attack.blocked.banned.tip', { time: tm, reason: (b && b.reason) || '—' }); } },
+      admin_shield: { label: () => t('attack.blocked.adminShield'), tip: (n) => t('attack.blocked.adminShield.tip', { name: n }) },
+      shield_given: { label: (tm) => t('attack.blocked.shield', { time: tm }), tip: (n, tm) => t('attack.blocked.shieldGiven.tip', { name: n, time: tm }) },
     },
     // Your own shield.
     shielded: (tm) => t('attack.shielded', { time: tm }),
@@ -155,6 +160,8 @@ window.Attack = (() => {
   // The statuses you can't fire from (the API's `mine_busy`): picked by you, not the automatic away after 10 idle minutes.
   const NO_FIRE = { idle: 'attack.status.idle', dnd: 'attack.status.dnd', invisible: 'attack.status.invisible' };
   const myStatusName = () => t(NO_FIRE[(me() || {}).status] || 'attack.status.dnd');
+  // Your rocket ban or slow mode (the API's `me.curbs`, kept live by social.js `attack_curbs`), while it runs.
+  const myCurb = (kind) => { const c = me() && me().curbs && me().curbs[kind]; return c && c.endsAt > serverNow() ? c : null; };
   let takes = null; // your switch, once known; on until then
   const on = () => (takes !== null ? takes !== false : !me() || me().attacks !== false);
   // Why a friend can't be fired at right now, or null: from the presence the app has live (away, do not disturb, offline,
@@ -175,14 +182,19 @@ window.Attack = (() => {
     // Revenge (the API's `revengeUntil`): they fired at you and you haven't since, so their status and switch don't count.
     // Whether their app is really there is the API's to say when you fire (invisible shows as offline here).
     const revenge = a.revengeUntil > now;
+    // An admin's fire (`override`) goes through the shield an attack gave, not through one an admin gave (`shieldGiven`).
+    const shield = a.override ? a.shieldGiven || 0 : a.shieldUntil;
     if (!on()) why = 'mine_off';
     else if (me() && NO_FIRE[me().status]) why = 'mine_busy';
+    else if (myCurb('ban')) (why = 'banned'), (until = myCurb('ban').endsAt);
+    // An admin's own shield stops every fire, revenge too.
+    else if (a.adminShield) why = p === 'offline' ? 'offline' : 'admin_shield';
     else if (!revenge && p === 'offline') why = 'offline';
     else if (!revenge && p === 'dnd') why = 'dnd';
     else if (!revenge && p === 'idle') why = 'away';
     else if (!revenge && a.off) why = 'off';
     else if (a.outdated) why = 'outdated';
-    else if (a.shieldUntil > now) (why = 'shield'), (until = a.shieldUntil);
+    else if (shield > now) (why = a.shieldGiven > now ? 'shield_given' : 'shield'), (until = shield);
     else if (a.cooldownUntil > now) (why = 'cooldown'), (until = a.cooldownUntil);
     else if ((dailyMax.get(f.id) || 0) > now) (why = 'target_daily_max'), (until = dailyMax.get(f.id));
     // Your ORB (known once the API has sent it): not enough for the price.
@@ -258,7 +270,9 @@ window.Attack = (() => {
     const f = Social.friend(m.id);
     if (f && m.state === 'flight' && (!was || was.state !== 'flight')) {
       const o = ORB() || {};
-      f.attack = { ...(f.attack || {}), cooldownUntil: serverNow() + (o.cooldownMin ?? 2) * 60000, shieldUntil: serverNow() + (o.shieldMin ?? 30) * 60000 };
+      // An admin's fire (`override`) gives no shield.
+      const sh = f.attack && f.attack.override ? {} : { shieldUntil: serverNow() + (o.shieldMin ?? 30) * 60000 };
+      f.attack = { ...(f.attack || {}), cooldownUntil: serverNow() + (o.cooldownMin ?? 2) * 60000, ...sh };
     }
     tick();
   }
@@ -867,7 +881,10 @@ window.Attack = (() => {
     if (r.fired) f.attack.revengeUntil = null;
     if (r.why === 'mine_busy' && me() && NO_FIRE[r.status]) me().status = r.status;
     if (r.why === 'off') f.attack.off = true;
+    if (r.adminShield) f.attack.adminShield = true;
     if (r.why === 'outdated') f.attack.outdated = true;
+    // A ban the app hadn't heard of yet (the push may still be on its way).
+    if (r.why === 'banned' && me()) me().curbs = { ...(me().curbs || {}), ban: { ...((me().curbs || {}).ban || {}), endsAt: r.until, reason: r.reason } };
   }
   // How a fire that didn't happen is said (the API answered, or the friend's state had just changed).
   function explain(f, r) {
@@ -877,7 +894,7 @@ window.Attack = (() => {
         : r.error === 'rate_limited' ? t('attack.rateLimited') : t('attack.fireFailed'));
     }
     remember(f, r);
-    const why = r.why === 'unavailable' ? r.reason : r.why;
+    const why = r.adminShield ? 'admin_shield' : r.why === 'unavailable' ? r.reason : r.why;
     const s = status(f);
     if (why === 'funds' || why === 'target_daily_max') return say(s && s.why === why ? s.tip : TEXT.blocked[why].tip(n, why === 'target_daily_max' ? wait((r.readyAt || 0) - serverNow()) : '', ORB() || {}));
     say(TEXT.changed[why] ? TEXT.changed[why](n) : s ? s.tip : (TEXT.blocked[why] || TEXT.blocked.offline).tip(n, ''));

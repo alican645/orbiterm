@@ -500,7 +500,8 @@ window.Profile = (() => {
     const avatar = isSelf ? (look ? look.avatar : (A?.signedIn ? A.avatar : src.avatar)) : (src.avatar ?? f?.avatar ?? null);
     const fire = !isSelf && isHidden ? 0 : (src.fire || 0);
     const nick = isFriend ? (prof?.nick ?? f?.nick ?? null) : null;
-    const presence = isSelf ? (Social?.state()?.me?.status || 'offline') : (isFriend ? (prof?.presence || f?.presence || 'offline') : null);
+    // An admin gets a presence on anyone's profile (the API's adminView), invisible shown as invisible.
+    const presence = isSelf ? (Social?.state()?.me?.status || 'offline') : (isFriend || prof?.adminView ? (prof?.presence || f?.presence || 'offline') : null);
     const themeId = prof?.theme ?? seed?.theme ?? null;
 
     host.classList.add('pv-body');
@@ -527,19 +528,29 @@ window.Profile = (() => {
         `<button type="button" data-pv-go="${nextIdx >= 0 ? esc(list[nextIdx].id) : ''}" aria-label="${esc(t('profile.step.next'))}" title="${esc(t('profile.step.next'))}"${nextIdx >= 0 ? '' : ' disabled'}>${PV_ICONS.down}</button></div>`;
     }
 
+    // Admin powers (the API's adminpowers.ts): the ··· menu on anyone else's profile who isn't an admin, your own admin shield.
+    const meAdmin = !!window.Social?.isAdmin();
+    const adminMore = meAdmin && !isSelf && !isFriend && !(prof?.admin)
+      ? `<button type="button" class="bd-glassbtn pv-more" data-pv-act="more" aria-label="${esc(t('profile.more.label'))}" title="${esc(t('profile.more'))}">${PV_ICONS.more}</button>`
+      : '';
+    const myShieldOn = !!Social?.state()?.me?.adminShield;
+    const adminShieldBtn = meAdmin && isSelf
+      ? `<button type="button" class="pp-share" data-pv-admin-shield="${myShieldOn ? '0' : '1'}" aria-pressed="${myShieldOn}" title="${esc(t('profile.admin.shield.tip'))}"><span>${esc(t(myShieldOn ? 'profile.admin.shield.on' : 'profile.admin.shield.off'))}</span></button>`
+      : '';
     const acts = isSelf
       ? '<div class="pp-acts">' + (window.ShareCard ? `<button type="button" class="pp-share" data-me="share" aria-haspopup="dialog">${window.ShareCard.icon}<span>${esc(t('profile.share'))}</span></button>` : '') +
+        adminShieldBtn +
         `<button type="button" class="pp-edit" data-me="edit" aria-expanded="${!!look}">${PV_ICONS.pen}<span>${esc(t('profile.edit'))}</span></button></div>`
       : '<div class="pv-acts">' + (isFriend
         ? `<button type="button" class="bd-primary" data-pv-act="msg">${PV_ICONS.msg}${esc(t('profile.message'))}</button>` +
           // A spaceship at them (attack.js): secondary, dimmed with its reason when they can't be fired at.
           `${window.Attack?.button && f ? window.Attack.button(f, 'pv') : ''}` +
           `<button type="button" class="bd-glassbtn pv-more" data-pv-act="more" aria-label="${esc(t('profile.more.label'))}" title="${esc(t('profile.more'))}">${PV_ICONS.more}</button>`
-        : relation === 'requested'
+        : (relation === 'requested'
           ? `<span class="pv-state">${esc(t('profile.requestSent'))}</span>`
           : relation === 'asked'
             ? `<button type="button" class="bd-primary" data-pv-act="accept">${PV_ICONS.check}${esc(t('profile.accept'))}</button>`
-            : `<button type="button" class="bd-primary" data-pv-act="add">${PV_ICONS.add}${esc(t('profile.addFriend'))}</button>`) + '</div>';
+            : `<button type="button" class="bd-primary" data-pv-act="add">${PV_ICONS.add}${esc(t('profile.addFriend'))}</button>`) + adminMore) + '</div>';
 
     const xpObj = prof?.xp || src.xp || null;
     const totalXp = prof?.totalXp ?? (typeof src.xp === 'number' ? src.xp : src.xp?.total) ?? 0;
@@ -611,7 +622,7 @@ window.Profile = (() => {
       `${xpLine}${fireChip}${isSelf && window.Attack?.shieldChip ? window.Attack.shieldChip() : ''}</div>${standHTML}<div class="me-show"></div>` +
       (!isHidden ? (window.ProfileStats?.ai(targetKey) || '') : '') +
       (linksHTML ? `<div class="pp-links">${linksHTML}</div>` : '') +
-      `${themeRow}${statusHTML}</section>`;
+      `${themeRow}${statusHTML}${adminViewHTML(prof?.adminView)}</section>`;
 
     const lockHTML = isFriend
       ? `<section class="pv-lock" style="--rc:${rc}"><div class="pv-lock-art">${[40, 70, 55, 90, 30, 62, 48].map((h) => `<i style="height:${h}%"></i>`).join('')}${PV_ICONS.lock}</div>` +
@@ -857,6 +868,49 @@ window.Profile = (() => {
     if (act === 'more') openMoreMenu(btn, person);
   }
 
+  // ---------- admin powers (the API's adminpowers.ts) ----------
+  // What only an admin sees on someone's profile: their rocket ban / slow mode / given shield, 7 days of rockets, the last admin log lines.
+  // shortcut: plain list, no design yet (Linear P-ATA-27 item 7; the admin look is Atalay's to draw).
+  const CURB_LABEL = { ban: 'profile.admin.curb.ban', slow: 'profile.admin.curb.slow', shield: 'profile.admin.curb.shield' };
+  function adminViewHTML(v) {
+    if (!v) return '';
+    const until = (ms) => formatDate(new Date(ms).toISOString()) + ' ' + new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const curbs = ['ban', 'slow', 'shield'].filter((k) => v.curbs && v.curbs[k]).map((k) => {
+      const c = v.curbs[k];
+      return `<li><b>${esc(t(CURB_LABEL[k]))}</b> · ${esc(t('profile.admin.until', { when: until(c.endsAt) }))}${c.cooldownMin ? ` · ${esc(t('profile.admin.every', { n: c.cooldownMin }))}` : ''}${c.reason ? ` · ${esc(c.reason)}` : ''}</li>`;
+    });
+    const log = (v.log || []).slice(0, 5).map((l) =>
+      `<li><span>${esc(formatDate(l.at) || '')}</span> ${esc(l.action)}${l.by ? ` · ${esc(l.by.name)}` : ''}${l.note ? ` · ${esc(l.note)}` : ''}</li>`);
+    const r = v.rockets7d || {};
+    return `<div class="pv-admin" role="group" aria-label="${esc(t('profile.admin.title'))}"><h3>${esc(t('profile.admin.title'))}</h3>` +
+      `<p>${esc(t('profile.admin.rockets', { fired: r.fired || 0, taken: r.taken || 0 }))}</p>` +
+      `<ul>${curbs.length ? curbs.join('') : `<li>${esc(t('profile.admin.noCurbs'))}</li>`}</ul>` +
+      (log.length ? `<h4>${esc(t('profile.admin.log'))}</h4><ul class="pv-admin-log">${log.join('')}</ul>` : '') + '</div>';
+  }
+  // The ban / slow mode / shield form in the ··· menu: how long, (slow) how often, and why.
+  function curbForm(m, kind, id) {
+    const durs = [[60, 'profile.admin.dur.1h'], [1440, 'profile.admin.dur.24h'], [10080, 'profile.admin.dur.7d']];
+    m.innerHTML =
+      `<form class="pv-nick-pop pv-curb-pop"><b>${esc(t(CURB_LABEL[kind]))}</b>` +
+      `<select name="minutes" aria-label="${esc(t('profile.admin.duration'))}">${durs.map(([v, k], i) => `<option value="${v}"${i === 1 ? ' selected' : ''}>${esc(t(k))}</option>`).join('')}</select>` +
+      (kind === 'slow' ? `<select name="cooldown" aria-label="${esc(t('profile.admin.cooldown'))}">${[10, 30, 60].map((n) => `<option value="${n}"${n === 60 ? ' selected' : ''}>${esc(t('profile.admin.every', { n }))}</option>`).join('')}</select>` : '') +
+      (kind !== 'shield' ? `<input type="text" name="reason" maxlength="300" placeholder="${esc(t('profile.admin.reason'))}"${kind === 'ban' ? ' required' : ''}>` : '') +
+      `<div class="pv-nick-row"><button type="submit" class="pe-btn pe-primary">${esc(t('profile.admin.give'))}</button></div></form>`;
+    const form = m.querySelector('form');
+    form.querySelector('select, input')?.focus();
+    form.onsubmit = async (fe) => {
+      fe.preventDefault();
+      const body = { kind, minutes: Number(form.minutes.value) };
+      if (form.reason && form.reason.value.trim()) body.reason = form.reason.value.trim();
+      if (form.cooldown) body.cooldownMin = Number(form.cooldown.value);
+      m.remove();
+      const r = await window.Social.adminCurb(id, body);
+      if (r?.error) return say(errText(r.error));
+      say(t('profile.admin.done', { what: t(CURB_LABEL[kind]) }));
+      fetchPerson(id, id, true);
+    };
+  }
+
   function openMoreMenu(btn, person) {
     document.querySelector('.pv-more-menu')?.remove();
     const m = document.createElement('div');
@@ -867,12 +921,29 @@ window.Profile = (() => {
     m.style.left = `${Math.max(8, Math.min(r.right - 200, innerWidth - 220))}px`;
     m.style.top = `${Math.max(8, Math.min(r.bottom + 6, innerHeight - 100))}px`;
     const curNick = window.Social?.nick(currentId) || '';
-    m.innerHTML =
-      `<button type="button" role="menuitem" data-pvm="nick">${esc(curNick ? t('profile.menu.changeNick') : t('profile.menu.setNick'))}</button>` +
-      `<button type="button" role="menuitem" class="danger" data-pvm="remove">${esc(t('profile.menu.remove'))}</button>`;
+    const isFriend = !!window.Social?.friend(currentId);
+    // Admin items: never on another admin (the API refuses those too). Each curb is given, or lifted when one runs.
+    const adminItems = window.Social?.isAdmin() && !person.admin
+      ? ['ban', 'slow', 'shield'].map((k) => (person.adminView?.curbs?.[k]
+        ? `<button type="button" role="menuitem" data-pvm="lift" data-kind="${k}">${esc(t(`profile.admin.lift.${k}`))}</button>`
+        : `<button type="button" role="menuitem" data-pvm="curb" data-kind="${k}">${esc(t(`profile.admin.menu.${k}`))}</button>`)).join('')
+      : '';
+    m.innerHTML = (isFriend
+      ? `<button type="button" role="menuitem" data-pvm="nick">${esc(curNick ? t('profile.menu.changeNick') : t('profile.menu.setNick'))}</button>` +
+        `<button type="button" role="menuitem" class="danger" data-pvm="remove">${esc(t('profile.menu.remove'))}</button>`
+      : '') + adminItems;
     m.onclick = async (ev) => {
       const item = ev.target.closest('[data-pvm]');
       if (!item) return;
+      if (item.dataset.pvm === 'curb') return curbForm(m, item.dataset.kind, currentId);
+      if (item.dataset.pvm === 'lift') {
+        m.remove();
+        const id = currentId;
+        const r = await window.Social.adminLift(id, item.dataset.kind);
+        if (r?.error) return say(errText(r.error));
+        say(t('profile.admin.lifted', { what: t(CURB_LABEL[item.dataset.kind]) }));
+        return fetchPerson(id, id, true);
+      }
       if (item.dataset.pvm === 'nick') {
         m.innerHTML =
           `<form class="pv-nick-pop"><input type="text" maxlength="32" placeholder="${esc(t('profile.nick.placeholder', { name: person.name }))}" value="${esc(curNick)}">` +
@@ -929,6 +1000,15 @@ window.Profile = (() => {
       // would otherwise show (and "Add friend" would go to) the previous person.
       const seed = (Array.isArray(currentOpts.list) && currentOpts.list.find((x) => x.id === goBtn.dataset.pvGo)) || null;
       return openPerson(goBtn.dataset.pvGo, { ...currentOpts, seed, instant: true, picEl: null });
+    }
+    const shieldBtn = e.target.closest('[data-pv-admin-shield]');
+    if (shieldBtn) {
+      e.preventDefault();
+      shieldBtn.disabled = true;
+      return window.Social.setAdminShield(shieldBtn.dataset.pvAdminShield === '1').then((r) => {
+        if (r?.error) say(errText(r.error));
+        renderPerson(false);
+      });
     }
     const actBtn = e.target.closest('[data-pv-act]');
     if (actBtn) {

@@ -134,5 +134,8 @@
   "already_requested": "Request already sent.",
   "already_member": "Already a member.",
   "already_given": "Already given.",
-  "already_friends": "You're friends already."
+  "already_friends": "You're friends already.",
+  "name_reserved": "That name is reserved. Names with \"admin\", \"mod\" or \"orbiterm\" can't be taken.",
+  "not_admin": "Only admins can do that.",
+  "target_admin": "Admin powers don't work on another admin."
 }
