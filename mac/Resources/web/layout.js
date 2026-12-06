@@ -29,7 +29,7 @@ window.PanelLayout = (() => {
   // ---------- the layout kept ----------
   // v2: the three sizes are shares of the page (#app): the right column's and the chats list's of its width, the bottom
   // row's of its height. v1 kept pixels: they are turned into shares once, against the page as it is now.
-  const fresh = () => ({ v: 2, right: [...AREAS.right.ids], bottom: [...AREAS.bottom.ids], hidden: [], grow: {}, rightW: null, bottomH: null, sessW: null });
+  const fresh = () => ({ v: 2, right: [...AREAS.right.ids], bottom: [...AREAS.bottom.ids], hidden: [], grow: {}, rightW: null, bottomH: null, sessW: null, dock: 'home' });
   const pageSize = () => {
     const r = app.getBoundingClientRect();
     return { w: r.width > 0 ? r.width : innerWidth || 1, h: r.height > 0 ? r.height : innerHeight || 1 };
@@ -66,6 +66,9 @@ window.PanelLayout = (() => {
       L.sessW = share(s.sessW, w);
       L.bottomH = share(s.bottomH, h);
     }
+    // Where the chats list docks: its place beside the activity bar, or the window's left edge (only this computer's;
+    // account.js syncs it as its own setting, layout.chatsDock).
+    L.dock = s.dock === 'edge' ? 'edge' : 'home';
     return L;
   }
   function load() {
@@ -108,7 +111,9 @@ window.PanelLayout = (() => {
   function exported() {
     const out = { v: 2, right: [...L.right], bottom: [...L.bottom], hidden: [...L.hidden], grow: shares(), rightW: L.rightW, bottomH: L.bottomH, sessW: L.sessW };
     // The page's own layout (nothing moved, hidden or sized) is no layout: another computer keeps its own then.
-    return sameLayout(out, { ...fresh(), grow: {} }) ? null : out;
+    // The dock isn't in it: an older build would drop it and send the layout back without it.
+    const { dock, ...plain } = fresh();
+    return sameLayout(out, { ...plain, grow: {} }) ? null : out;
   }
   let waiting = null; // a layout that came while a line or a panel was being dragged
   const areaOf = (id) => (L.right.includes(id) ? 'right' : 'bottom');
@@ -170,6 +175,7 @@ window.PanelLayout = (() => {
     const { w, h } = pageSize();
     app.classList.toggle('lay-w', !!(L.rightW || L.sessW));
     app.classList.toggle('lay-h', !!L.bottomH);
+    app.classList.toggle('chats-edge', L.dock === 'edge');
     app.style.setProperty('--lay-right', L.rightW ? `${Math.round(L.rightW * w)}px` : '');
     app.style.setProperty('--lay-sess', L.sessW ? `${Math.round(L.sessW * w)}px` : '');
     app.style.setProperty('--lay-bottom', L.bottomH ? `${Math.round(L.bottomH * h)}px` : '');
@@ -194,6 +200,16 @@ window.PanelLayout = (() => {
     });
     h.appendChild(b);
     h.title = t('layout.move.title');
+  }
+
+  function setDock(where, fromAccount) {
+    where = where === 'edge' ? 'edge' : 'home';
+    if (where === L.dock) return true;
+    L.dock = where;
+    apply();
+    if (fromAccount) persist();
+    else save();
+    return true;
   }
 
   function setHidden(id, hide) {
@@ -518,6 +534,7 @@ window.PanelLayout = (() => {
     }
     waiting = null;
     const next = sanitize(v);
+    next.dock = L.dock; // synced on its own (layout.chatsDock)
     if (sameLayout(next, L)) return true;
     L = next;
     quiet = true;
@@ -544,5 +561,8 @@ window.PanelLayout = (() => {
       apply();
       save();
     },
+    // Where the chats list docks ('home' or 'edge'); account.js syncs it (fromAccount: not announced back).
+    dock: () => L.dock,
+    setDock,
   };
 })();
