@@ -121,9 +121,13 @@ window.Wrapped = (() => {
   }
 
   // ---------- music: synthesized, one loop for everyone, so it costs nothing per user ----------
+  // The loop is now the fallback: a recorded track (orbited-music.js) plays under the synthesized cues when it loads.
   const Music = (() => {
     let ac = null, bus, master, an, delay, noiseBuf, timer = null, nextT = 0, step = 0, muted = false, lvl = 0, data;
     let L = { pad: 1 };
+    // The track: a promise of its decoded buffer (null when there is none), and its source while the story plays.
+    let bedP = null, bedSrc = null, useBed = false;
+    const BED_VOL = 0.5;
     const BPM = 100, STEP = 60 / BPM / 4;
     const CH = [[57, 60, 64, 67, 71], [53, 57, 60, 64, 69], [48, 55, 60, 64, 67], [55, 59, 62, 67, 71]];
     const hz = (n) => 440 * Math.pow(2, (n - 69) / 12);
@@ -165,6 +169,7 @@ window.Wrapped = (() => {
       o.connect(g); g.connect(bus); o.start(t); o.stop(t + 0.4);
     }
     function play(s, t) {
+      if (useBed) return; // the track plays instead of the loop
       const ch = CH[Math.floor(s / 16) % 4], pos = s % 16;
       if (pos === 0 && L.pad) pad(ch, t, STEP * 16);
       if (L.kick && pos % 4 === 0) kick(t);
@@ -173,12 +178,47 @@ window.Wrapped = (() => {
       if (L.arp && pos % 2 === 0) { const g = osc('triangle', hz(ch[(s / 2) % ch.length | 0] + 12), t, 0.22, 0.055, 0.003); g.connect(delay); }
     }
     function sched() { while (nextT < ac.currentTime + 0.15) { play(step, nextT); nextT += STEP; step++; } }
+    // The track's bytes come in a script (orbited-music.js, loaded on first use: a page from the app's folder can't fetch a
+    // file) and are decoded by a context of their own (a buffer plays in any context; the renderer's is offline and made
+    // later). Decoded once, kept.
+    function loadBed() {
+      return (bedP = bedP || new Promise((ok) => {
+        if (window.__ORBITED_MUSIC) return ok();
+        const s = document.createElement('script');
+        s.src = 'orbited-music.js';
+        s.onload = s.onerror = () => ok();
+        document.head.append(s);
+      }).then(() => {
+        const b64 = window.__ORBITED_MUSIC;
+        if (!b64) return null;
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        return new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes.buffer);
+      }).catch((err) => { console.error('Orbited: no music track', err); return null; }));
+    }
+    function startBed(buf) {
+      stopBed();
+      const src = ac.createBufferSource(), g = ac.createGain(), t = ac.currentTime + 0.05;
+      src.buffer = buf;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(BED_VOL, t + 1.2);
+      src.connect(g); g.connect(master); src.start(t);
+      bedSrc = src;
+    }
+    function stopBed() { if (bedSrc) { try { bedSrc.stop(); } catch {} bedSrc = null; } }
     return {
-      start() { init(); ac.resume(); nextT = ac.currentTime + 0.08; step = 0; clearInterval(timer); timer = setInterval(sched, 25); },
+      start() {
+        init(); ac.resume(); nextT = ac.currentTime + 0.08; step = 0; clearInterval(timer); timer = setInterval(sched, 25);
+        // The track from its start once it's decoded (usually while the start screen waited); the loop until then, or for good.
+        useBed = false; stopBed();
+        loadBed().then((buf) => { if (!buf || !timer) return; useBed = true; startBed(buf); });
+      },
       // The story closed: the loop stops and the audio sleeps until the next start.
-      stop() { clearInterval(timer); timer = null; if (ac) ac.suspend(); },
+      stop() { clearInterval(timer); timer = null; stopBed(); if (ac) ac.suspend(); },
+      /** Loads and decodes the track ahead (a promise; the renderer waits for it). */
+      preload: () => loadBed(),
       muted: () => muted,
       layers(o) { L = o; },
+      /** One effect outside the story (the video's quiz): wakes the audio without starting the loop or the track. */
+      fxNow(name) { init(); if (ac.state !== 'running') ac.resume(); this.fx(name); },
       fx(name) {
         if (!ac) return;
         const t = ac.currentTime + 0.01;
@@ -337,7 +377,7 @@ window.Wrapped = (() => {
       },
       // 4. Quiz: guess your model, then the reveal
       {
-        dur: QW + 7.6, waitAt: QW, layers: { pad: 1, arp: 1 }, cues: [[QW + 2.2, 'hit'], [QW + 3.0, 'blip']],
+        dur: QW + 7.6, waitAt: QW, quiz: { opts, correct: correctIdx }, layers: { pad: 1, arp: 1 }, cues: [[QW + 2.2, 'hit'], [QW + 3.0, 'blip']],
         onKey(k) { const i = '1234'.indexOf(k); if (i >= 0 && i < opts.length) return answer(i, correctIdx); return false; },
         onClick(x, y) { if (S.quiz) return false; const hit = S.quizRects.findIndex((r) => x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]); return hit >= 0 ? answer(hit, correctIdx) : false; },
         render(ctx, t) {
@@ -1000,6 +1040,7 @@ window.Wrapped = (() => {
     if (!live || !live.data || isOpen || vOpen) return;
     build();
     D = live.data; CARDS = buildCards(D);
+    Music.preload(); // decoded while the start screen waits for the click
     barsEl.innerHTML = CARDS.map(() => '<div class="wr-bar"><i></i></div>').join('');
     const s = D.season;
     E.year.textContent = live.season || (s && s.end ? s.end.slice(0, 4) : '');
@@ -1033,6 +1074,7 @@ window.Wrapped = (() => {
   // plays it from `src`. Same frame as the story (9:16, centred), tap right / → next chapter, tap left / ← previous,
   // Space pause, M mute, Esc close. "Watched" = playback started.
   let vroot = null, VE = {}, vOpen = false, vRaf = 0, vOpener = null, vCh = [0], vBars = [], vMuted = false, vStarted = false, vNoteT = 0, vSrc = '';
+  let vQuiz = null, vQuizT = 0;
   const VPLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.6.6 0 0 0 .9.5l11-6.8a.6.6 0 0 0 0-1l-11-6.8a.6.6 0 0 0-.9.5z" fill="currentColor" stroke="none"/></svg>';
   const VAGAIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.5h4.5"/></svg>';
   function vBuild() {
@@ -1049,6 +1091,7 @@ window.Wrapped = (() => {
       '<div class="wr-stage wv-stage">' +
       '<video class="wv-video" data-wv="video" playsinline preload="auto"></video>' +
       '<div class="wv-hit" data-wv="hit"></div>' +
+      '<div class="wv-quiz" data-wv="quiz" hidden><div class="wv-opts" data-wv="opts"></div><div class="wv-qline" data-wv="qline" role="status" aria-live="polite"></div></div>' +
       '<div class="wr-bars" data-wv="bars"></div>' +
       `<div class="wr-tools"><button type="button" class="wr-ib" data-wv="pause" title="Pause (Space)" aria-label="Pause">${SVG.pause}</button><button type="button" class="wr-ib" data-wv="mute" title="Sound (M)" aria-label="Sound">${SVG.mute}</button></div>` +
       `<button type="button" class="wv-big" data-wv="big" aria-label="Play">${VPLAY}</button>` +
@@ -1093,6 +1136,7 @@ window.Wrapped = (() => {
   }
   function vToggle() {
     const v = VE.video;
+    if (vQuiz && (vQuiz.state === 'ask' || vQuiz.state === 'picked')) return; // the question waits for a pick (or a tap to the next card)
     if (v.ended) { v.currentTime = 0; v.play().catch(() => {}); } else if (v.paused) v.play().catch(() => {}); else v.pause();
   }
   function vMute() { vMuted = !vMuted; VE.video.muted = vMuted; VE.mute.style.opacity = vMuted ? 0.45 : 1; VE.mute.setAttribute('aria-pressed', vMuted ? 'true' : 'false'); }
@@ -1113,7 +1157,83 @@ window.Wrapped = (() => {
       const a = vCh[i], z = i + 1 < vCh.length ? vCh[i + 1] : dur;
       b.style.width = `${ms >= z ? 100 : ms <= a || z <= a ? 0 : ((ms - a) / (z - a)) * 100}%`;
     });
+    const q = vQuiz;
+    if (q) {
+      if (ms < q.from - 250 && q.state !== 'idle') vQuizHide('idle'); // went back before the question: it asks again
+      else if (q.state === 'idle' && ms >= q.from && ms < q.reveal && !v.paused) vAsk();
+      else if (q.state === 'picked' && ms >= q.until) vQuizHide('done');
+      else if (q.state === 'ask' && ms >= q.reveal + 100) vQuizHide('skipped'); // tapped on past it
+    }
     vRaf = requestAnimationFrame(vTick);
+  }
+
+  // ---------- the quiz in the video: it stops on the question and waits for the viewer's pick ----------
+  // (araştırma/orbited-quiz/PLAN.md) The video never answers for anyone: after the question it lights the right option
+  // under "Cevap:". The app stops it on the question (before the options start to blink), lays a tap target over each
+  // option the video draws, and on a pick says right or wrong (✓ / ✗, a line, a sound), then plays the video's reveal.
+  // Where and when come from the story's own quiz card (the numbers the render drew with) and the video's chapters.
+  // Only a video rendered this way takes part: its quiz card has a 2 s gap (QUIZ_WAIT_S in the API's orbitedrender.ts);
+  // an older one, which answered the question by itself after 3 s, plays straight through as before.
+  const QZ = { x: 80 / 1080, w: 920 / 1080, y0: 820 / 1920, step: 176 / 1920, h: 150 / 1920 };
+  function vQuizSetup() {
+    vQuiz = null; clearTimeout(vQuizT);
+    VE.quiz.hidden = true; VE.opts.textContent = ''; VE.qline.textContent = '';
+    vroot.classList.remove('asking');
+    try {
+      if (!live || !live.data) return;
+      const cards = buildCards(live.data);
+      const k = cards.findIndex((c) => c.waitAt != null && c.quiz);
+      if (k < 0 || cards.length !== vCh.length || k + 1 >= vCh.length) return;
+      const c = cards[k], gap = (vCh[k + 1] - vCh[k]) / 1000 - c.dur;
+      if (!(gap > 1.5 && gap < 2.6)) return;
+      const { opts, correct } = c.quiz;
+      if (!Array.isArray(opts) || correct < 0 || correct >= opts.length) return;
+      const at = vCh[k] + (c.waitAt - 0.55) * 1000, reveal = vCh[k] + (c.waitAt + gap) * 1000;
+      vQuiz = { opts, correct, from: at, reveal, until: reveal + 1600, state: 'idle', pick: -1 };
+      opts.forEach((name, i) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'wv-opt'; b.dataset.i = String(i);
+        b.style.cssText = `left:${QZ.x * 100}%;top:${(QZ.y0 + i * QZ.step) * 100}%;width:${QZ.w * 100}%;height:${QZ.h * 100}%`;
+        b.setAttribute('aria-label', `${'ABCD'[i]}: ${name}`);
+        b.appendChild(document.createElement('b')).setAttribute('aria-hidden', 'true');
+        b.addEventListener('pointerup', (e) => e.stopPropagation());
+        b.onclick = (e) => { e.stopPropagation(); vPick(i); };
+        VE.opts.appendChild(b);
+      });
+    } catch { vQuiz = null; }
+  }
+  function vAsk() {
+    const q = vQuiz, v = VE.video;
+    q.state = 'ask'; q.pick = -1;
+    v.pause();
+    try { v.currentTime = q.from / 1000; } catch {}
+    VE.opts.querySelectorAll('.wv-opt').forEach((b) => { b.className = 'wv-opt'; b.disabled = false; });
+    VE.qline.textContent = '';
+    VE.quiz.hidden = false;
+    vroot.classList.add('asking');
+  }
+  function vPick(i) {
+    const q = vQuiz;
+    if (!q || q.state !== 'ask') return;
+    q.state = 'picked'; q.pick = i;
+    const right = i === q.correct;
+    VE.opts.querySelectorAll('.wv-opt').forEach((b, j) => { b.disabled = true; if (j === i) b.classList.add(right ? 'right' : 'wrong'); });
+    VE.qline.textContent = right ? 'Bildin!' : `Hayır, ${q.opts[i]} değil.`;
+    if (!vMuted) { try { Music.fxNow(right ? 'good' : 'bad'); } catch {} }
+    clearTimeout(vQuizT);
+    vQuizT = setTimeout(() => {
+      if (!vOpen || vQuiz !== q || q.state !== 'picked') return;
+      const v = VE.video;
+      try { v.currentTime = q.reveal / 1000; } catch {}
+      v.play().catch(() => {});
+    }, 1100);
+  }
+  function vQuizHide(state) {
+    if (!vQuiz) return;
+    clearTimeout(vQuizT);
+    vQuiz.state = state;
+    VE.quiz.hidden = true;
+    vroot.classList.remove('asking');
   }
   function vKey(e) {
     if (!vOpen) return;
@@ -1127,6 +1247,11 @@ window.Wrapped = (() => {
       return els[i < 0 ? (e.shiftKey ? n - 1 : 0) : (i + (e.shiftKey ? -1 : 1) + n) % n].focus({ preventScroll: true });
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (vQuiz && vQuiz.state === 'ask') {
+      const k = e.key.toLowerCase(), i = '1234'.includes(k) ? '1234'.indexOf(k) : 'abcd'.includes(k) && k.length === 1 ? 'abcd'.indexOf(k) : -1;
+      if (i >= 0 && i < vQuiz.opts.length) { e.preventDefault(); return vPick(i); }
+      if (e.key === ' ') { e.preventDefault(); return; }
+    }
     if (e.key === 'ArrowRight') { e.preventDefault(); vGo(1); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); vGo(-1); }
     else if (e.key === ' ' && document.activeElement?.tagName !== 'BUTTON') { e.preventDefault(); vToggle(); }
@@ -1158,6 +1283,7 @@ window.Wrapped = (() => {
     if (!vCh.length || vCh[0] > 0) vCh.unshift(0);
     VE.bars.innerHTML = vCh.map(() => '<div class="wr-bar"><i></i></div>').join('');
     vBars = [...VE.bars.querySelectorAll('i')];
+    vQuizSetup();
     VE.saveI.hidden = !info.posterUrl;
     vNote('');
     vStarted = false;
@@ -1174,15 +1300,77 @@ window.Wrapped = (() => {
   function closeVideo() {
     if (!vOpen) return;
     vOpen = false; cancelAnimationFrame(vRaf); clearTimeout(vNoteT);
+    vQuizHide('idle'); vQuiz = null;
     try { VE.video.pause(); VE.video.removeAttribute('src'); VE.video.load(); } catch {}
     vroot.hidden = true;
     if (justWatched) { justWatched = false; if (live) handOver(); else show(); return; }
     if (vOpener && vOpener.isConnected && vOpener !== document.body) vOpener.focus({ preventScroll: true });
     else (icon || card?.querySelector('.orb-in'))?.focus({ preventScroll: true });
   }
-  /** Card or icon pressed: the video if the API sent one (it always wins), else the in-app story. */
-  function open() { if (live && live.video) openVideo(); else openStory(); }
-  const closeAny = () => (vOpen ? closeVideo() : close());
+  /** Card or icon pressed: the live story from the API when it sent one (Spotify Wrapped's way), else the video, else the
+   *  story this app shipped with. */
+  function open() { if (live && live.story && live.data) openRemote(); else if (live && live.video) openVideo(); else openStory(); }
+  const closeAny = () => (vOpen ? closeVideo() : rOpen ? closeRemote() : close());
+
+  // ---------- the live story from the API (the API's orbitedstory.ts) ----------
+  // The story plays in a sandboxed frame from our API, like Spotify Wrapped: it reacts to the user (the quiz waits for a
+  // pick) while its look, sounds and questions change with an API deploy, no app release. The frame reaches nothing of
+  // this page (no same-origin; the native handlers answer only the app's own page); it gets the numbers by message and
+  // says loaded / ready / watched / close. If it isn't up in time (offline, an older API), the video or the bundled story
+  // plays instead.
+  const STORY_ORIGINS = new Set(['https://api.orbiterm.dev', 'https://api-staging.orbiterm.dev', 'http://127.0.0.1:4800', 'http://localhost:4800']);
+  function storyUrl(s) {
+    try { const u = new URL(s && s.url); return STORY_ORIGINS.has(u.origin) && u.pathname === '/orbited/story/play.html' ? u.href : ''; } catch { return ''; }
+  }
+  let rroot = null, rFrame = null, rOpen = false, rReady = false, rT = 0, rOpener = null, rSend = null;
+  function openRemote() {
+    if (rOpen || isOpen || vOpen || !live || !live.story || !live.data) return;
+    const season = live.season, data = live.data;
+    rOpener = document.activeElement;
+    rroot = document.createElement('div');
+    rroot.className = 'wr-remote';
+    rroot.setAttribute('role', 'dialog');
+    rroot.setAttribute('aria-modal', 'true');
+    rroot.setAttribute('aria-label', 'Orbited');
+    const f = rFrame = document.createElement('iframe');
+    f.setAttribute('sandbox', 'allow-scripts');
+    f.setAttribute('allow', 'autoplay');
+    f.setAttribute('referrerpolicy', 'no-referrer');
+    f.title = 'Orbited';
+    rSend = () => { try { f.contentWindow.postMessage({ orbited: 1, type: 'data', season, data }, '*'); } catch {} };
+    f.addEventListener('load', rSend);
+    f.src = live.story;
+    rroot.appendChild(f);
+    document.body.appendChild(rroot);
+    rOpen = true; rReady = false;
+    clearTimeout(rT);
+    rT = setTimeout(() => { if (rOpen && !rReady) remoteFailed(); }, 10000);
+  }
+  addEventListener('message', (e) => {
+    if (!rOpen || !rFrame || e.source !== rFrame.contentWindow) return;
+    const m = e.data;
+    if (!m || m.orbited !== 1) return;
+    if (m.type === 'loaded') rSend?.();
+    else if (m.type === 'ready') { rReady = true; clearTimeout(rT); try { rFrame.focus(); } catch {} }
+    else if (m.type === 'watched') { if (live && live.video && !live.srcVersion) live.srcVersion = Number(live.video.version) || 0; markWatched(); }
+    else if (m.type === 'close') closeRemote();
+    else if (m.type === 'failed') remoteFailed();
+  });
+  addEventListener('keydown', (e) => { if (rOpen && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeRemote(); } }, true);
+  function dropRemote() { rOpen = false; rReady = false; clearTimeout(rT); rroot?.remove(); rroot = null; rFrame = null; rSend = null; }
+  function closeRemote() {
+    if (!rOpen) return;
+    dropRemote();
+    if (justWatched) { justWatched = false; if (live) handOver(); else show(); return; }
+    if (rOpener && rOpener.isConnected && rOpener !== document.body) rOpener.focus({ preventScroll: true });
+    else (icon || card?.querySelector('.orb-in'))?.focus({ preventScroll: true });
+  }
+  function remoteFailed() {
+    if (!rOpen) return;
+    dropRemote();
+    if (live) live.story = '';
+    if (live && (live.video ? live.src : live.data)) open(); else show();
+  }
 
   // ---------- the entry: a card on the dashboard until the story was watched once, then an icon on the activity bar ----------
   // Nothing opens by itself. "Watched" = the start screen's button was pressed (markWatched); it is kept on this device
@@ -1195,7 +1383,7 @@ window.Wrapped = (() => {
   // Before the rename the key was wrapped.opened.<season> (a tester whose story opened by itself): that counts too.
   // The entry shows once there is something to play: a downloaded video (it always wins when the API sent one) or, with no
   // video, the numbers for the in-app story.
-  const entry = () => !!live && (live.video ? !!live.src : !!live.data);
+  const entry = () => !!live && ((!!live.story && !!live.data) || (live.video ? !!live.src : !!live.data));
   // With a video, "watched" belongs to the version of the file that is ready (live.srcVersion): a re-rendered video (higher
   // version) is unwatched again once it is ready. Only the interactive-story fallback (no video) uses the season keys.
   const verKey = (season, v, sent) => `orbited.opened.${season || ''}.v${v}${sent ? `.s${sent}` : ''}`;
@@ -1244,24 +1432,24 @@ window.Wrapped = (() => {
       <g transform="rotate(-20 16 16)"><path class="ring front" d="M1.5 16a14.5 5 0 1 0 29 0"/><circle class="head" cx="6.4" cy="19.6" r="1.9"/></g></svg>`;
   }
 
-  const words = (season) => `Your ${season} Orbited is&nbsp;ready`;
+  const words = (season) => I18N.html('orbited.card.ready', { season });
   /** "10 cards · 2 min", worked out from the cards this account really has. */
   function subline() {
     if (live.video) {
       const n = Array.isArray(live.video.chapters) ? live.video.chapters.length : 0, ms = Number(live.video.durationMs) || 0;
-      return n && ms ? `${n} cards · ${Math.max(1, Math.ceil(ms / 60000))} min` : '';
+      return n && ms ? I18N.t('orbited.card.sub', { count: n, min: Math.max(1, Math.ceil(ms / 60000)) }) : '';
     }
     let n = 0, sec = 0;
     try { const cs = buildCards(live.data); n = cs.length; sec = cs.reduce((s, c) => s + (c.dur || 0), 0); } catch {}
-    return n ? `${n} cards · ${Math.max(1, Math.ceil(sec / 60))} min` : '';
+    return n ? I18N.t('orbited.card.sub', { count: n, min: Math.max(1, Math.ceil(sec / 60)) }) : '';
   }
   const cardHtml = (season) =>
     `<section class="orb-card orb-a orb-run" aria-label="Orbited ${season}"><button type="button" class="orb-in" data-orb="watch">${art()}${mini()}` +
     `<span class="orb-eyebrow">Orbited · ${season}</span><span class="orb-title">${words(season)}</span>` +
-    `<span class="orb-row"><span class="orb-cta">${PLAY}Watch</span><span class="orb-sub">${subline()}</span></span></button></section>`;
+    `<span class="orb-row"><span class="orb-cta">${PLAY}${I18N.html('orbited.card.watch')}</span><span class="orb-sub">${subline()}</span></span></button></section>`;
   const ICON_LAP = '<svg class="orb-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12.2" r="5.5"/><path d="M5.2 12.34A10.4 4-30 0 0 2.99 17.4 10.4 4-30 0 0 21.01 7 10.4 4-30 0 0 15.52 6.38"/><circle class="you" r="2" transform="translate(21.01 7)"/></svg>';
   const iconHtml = (season) =>
-    `<button type="button" id="orbited-open" class="vs-ab orb-ab" title="Orbited ${season} · watch your season again" aria-label="Orbited ${season}: watch your season again">${ICON_LAP}</button>`;
+    `<button type="button" id="orbited-open" class="vs-ab orb-ab" title="${I18N.html('orbited.icon.title', { season })}" aria-label="${I18N.html('orbited.icon.label', { season })}">${ICON_LAP}</button>`;
 
   const stillMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   /** The card's place: right under research.feed. Not there: above note; neither in the column: first in it; the whole
@@ -1427,7 +1615,7 @@ window.Wrapped = (() => {
       if (my !== seq) return;
       if (!vid || vid.state === 'none' || (vid.state === 'failed' && vid.error === 'bad_video')) { video = null; vid = null; }
     }
-    live = ok ? { season: String(r.season || ''), data: obj(r.data) ? r.data : null, watched: r.watched === true, sentAt: ok ? Date.parse(r.sentAt) || 0 : 0, video, src: '', srcVersion: 0, watchedVersion: 0 } : null;
+    live = ok ? { season: String(r.season || ''), data: obj(r.data) ? r.data : null, watched: r.watched === true, sentAt: ok ? Date.parse(r.sentAt) || 0 : 0, video, src: '', srcVersion: 0, watchedVersion: 0, story: storyUrl(r.story) } : null;
     const same = !!live && !!was && was.season === live.season;
     // A new send (another sentAt) starts unwatched: nothing carries over from before it.
     const sameSend = same && was.sentAt === live.sentAt;
@@ -1446,7 +1634,7 @@ window.Wrapped = (() => {
       if (done) unsent = null; else tell(unsent.season, unsent.version);
     }
     // The story or video is open and was just watched: the hand-over at its close shows what is right then.
-    if ((isOpen || vOpen) && justWatched) return;
+    if ((isOpen || vOpen || rOpen) && justWatched) return;
     if (live && was && was.season !== live.season) unmount();
     show(announceIt, !shownOnce);
     if (live && entry()) shownOnce = true;
@@ -1475,5 +1663,5 @@ window.Wrapped = (() => {
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 
-  return { open, close: closeAny, check, place, isOpen: () => isOpen || vOpen };
+  return { open, close: closeAny, check, place, isOpen: () => isOpen || vOpen || rOpen, musicReady: () => Music.preload() };
 })();

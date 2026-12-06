@@ -14,11 +14,11 @@ window.Social = (() => {
 
   // What friends see, and what each status means (like Discord's).
   const PRESENCE = {
-    online: { label: 'online', hint: 'friends see you online' },
-    idle: { label: 'away', hint: 'also on by itself after 10 min without input' },
-    dnd: { label: 'do not disturb', hint: 'no message sounds or pop-ups' },
-    invisible: { label: 'invisible', hint: 'you look offline, chat still works' },
-    offline: { label: 'offline', hint: '' },
+    online: { label: t('social.presence.online'), hint: t('social.presence.online.hint') },
+    idle: { label: t('social.presence.idle'), hint: t('social.presence.idle.hint') },
+    dnd: { label: t('social.presence.dnd'), hint: t('social.presence.dnd.hint') },
+    invisible: { label: t('social.presence.invisible'), hint: t('social.presence.invisible.hint') },
+    offline: { label: t('social.presence.offline'), hint: '' },
   };
   const dot = (p) => `<i class="pdot p-${p || 'offline'}" title="${PRESENCE[p || 'offline'].label}"></i>`;
   // The app's own id for a message (a random UUID): its row in the chat, and a message sent twice counts once.
@@ -51,8 +51,8 @@ window.Social = (() => {
   const orbText = (units, signed) => {
     const u = Math.trunc(Number(units) || 0);
     const v = Math.floor(Math.abs(u) / 100) / 100; // floor to 2 decimals, never round up
-    const t = v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    return signed ? `${u < 0 ? '\u2212' : '+'}${t}` : t;
+    const n = I18N.fmtNumber(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return signed ? `${u < 0 ? '\u2212' : '+'}${n}` : n;
   };
   const setOrb = (o, beat) => {
     if (!o || typeof o !== 'object') return;
@@ -216,10 +216,15 @@ window.Social = (() => {
       case 'status':
         S.me.status = ev.status;
         break;
+      // Your rocket ban, slow mode or given shield (adminpowers.ts) changed: attack.js dims the buttons with it.
+      case 'attack_curbs':
+        S.me.curbs = ev.curbs || {};
+        break;
       // A friend's spaceship-attack switch or shield changed (or yours: your shield; attack.js greys the buttons).
       case 'attack_state': {
         if (ev.id === S.me.id) {
           if ('shieldUntil' in ev) S.me.shieldUntil = ev.shieldUntil;
+          if ('adminShield' in ev) S.me.adminShield = !!ev.adminShield;
           break;
         }
         const f = friend(ev.id);
@@ -227,6 +232,9 @@ window.Social = (() => {
         f.attack = { ...(f.attack || {}) };
         if ('off' in ev) f.attack.off = !!ev.off;
         if ('shieldUntil' in ev) f.attack.shieldUntil = ev.shieldUntil;
+        // Admin powers (the API's adminpowers.ts): their own admin shield, or a shield an admin gave them.
+        if ('adminShield' in ev) f.attack.adminShield = !!ev.adminShield;
+        if ('shieldGiven' in ev) f.attack.shieldGiven = ev.shieldGiven;
         // Your right to fire back at them (they fired at you): given, used up, or given back by a cancel (attack.ts).
         if ('revengeUntil' in ev) f.attack.revengeUntil = ev.revengeUntil;
         // Your cooldown on them: cleared (staging's reset) or the longer one after you cancelled (attack.ts).
@@ -383,9 +391,21 @@ window.Social = (() => {
   const prefsFrom = (set) => Object.fromEntries(['feed', 'tokensName', 'tokensDetail', 'hitCard']
     .filter((k) => `social.${k}` in set).map((k) => [k, set[`social.${k}`] !== false]));
 
+  // The admin plate (social.css "root#"): `size` is row | tab | dgr | lg | only (the caret cell alone, for tight places).
+  // Only the server's `admin: true` draws it; the name is never looked at. Empty for anyone else.
+  const HASH = '<svg viewBox="0 0 8 10" aria-hidden="true"><path d="M2.75 .7v8.6M5.25 .7v8.6M.7 3.55h6.6M.7 6.45h6.6"/></svg>';
+  const ADM_SIZES = new Set(['row', 'tab', 'dgr', 'lg', 'only']);
+  const adminMark = (p, size = 'row') => {
+    if (!p || p.admin !== true) return '';
+    const s = ADM_SIZES.has(size) ? size : 'row';
+    const label = String(t('social.adminAria')).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return `<span class="adm ${s}" role="img" aria-label="${label}" title="${label}"><b class="adm-w" aria-hidden="true">root</b><i class="adm-k" aria-hidden="true">${HASH}</i></span>`;
+  };
+
   return {
     PRESENCE,
     dot,
+    adminMark,
     handle,
     orb: () => O,
     orbText,
@@ -429,6 +449,19 @@ window.Social = (() => {
     // What you call a friend: the nickname you gave them (as on Steam), else their name#tag.
     label: (p) => (p && friend(p.id)?.nick) || handle(p),
     nick: (id) => friend(id)?.nick || null,
+    // Admin powers (the API checks devices.is_admin on each; `me.admin` only shows the buttons): a rocket ban, slow mode or
+    // shield on someone for `minutes`, lifting one, and your own admin shield.
+    isAdmin: () => !!(S && S.me && S.me.admin),
+    adminCurb: (id, body) => api('POST', `v1/social/admin/users/${id}/curbs`, body),
+    adminLift: (id, kind) => api('DELETE', `v1/social/admin/users/${id}/curbs/${kind}`),
+    setAdminShield: (on) =>
+      api('PUT', 'v1/social/admin/shield', { on: !!on }).then((r) => {
+        if (!r.error && S) {
+          S.me.adminShield = !!r.adminShield;
+          emit({ type: 'prefs' });
+        }
+        return r;
+      }),
     setNick: (id, nick) =>
       api('PUT', `v1/friends/${id}/nickname`, { nick }).then((r) => {
         if (!r.error) event({ type: 'nickname', id, nick: r.nick });
@@ -503,10 +536,10 @@ window.Social = (() => {
     // A message in one line, for previews: code says so, an older encrypted one says that.
     preview: (m) => {
       if (!m) return '';
-      if (m.sealed || m.enc === 'locked' || m.enc === 'bad') return '🔒 older encrypted message';
+      if (m.sealed || m.enc === 'locked' || m.enc === 'bad') return t('social.preview.sealed');
       const body = m.body || '';
       const text = body.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/^> .*$/gm, '').replace(/\s+/g, ' ').trim();
-      return text || (body.includes('```') ? '</> code' : '');
+      return text || (body.includes('```') ? t('social.preview.code') : '');
     },
     read: (id) => api('POST', 'v1/messages/read', { with: id }),
     // Whether friends see your active time (today, this week, in total); your level shows either way.

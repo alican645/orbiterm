@@ -223,3 +223,25 @@ html.behind #activity .orb-ab.fresh::before, html.behind #activity .orb-ab.fresh
 .wv-root:focus { outline: none; } /* the dialog itself holds the focus while it plays (Space = pause) */
 @media (prefers-reduced-motion: reduce) { .wv-big, .wv-btns button { transition: none; } }
 .wv-btns .wr-again { background: rgba(12, 10, 18, 0.62); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 0 0 1px rgba(255, 244, 230, 0.18); }
+
+/* ===== The quiz in the video (wrapped.js, vQuizSetup / vAsk / vPick): the video stops on the question, a tap target lies
+   over each option it draws (the story's rects: x 80, y 820 + i·176, 920 × 150 of 1080 × 1920), a pick says right or wrong. */
+.wv-quiz { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.wv-quiz[hidden] { display: none; }
+.wv-opt { position: absolute; padding: 0; border: 0; border-radius: 1.56cqh; background: transparent; cursor: pointer; pointer-events: auto; transition: background-color 0.15s, box-shadow 0.15s; }
+.wv-opt:hover:not(:disabled) { background: rgba(255, 244, 230, 0.14); box-shadow: 0 0 0 0.25cqh rgba(255, 244, 230, 0.7); }
+.wv-opt:disabled { cursor: default; }
+.wv-opt.right { background: rgba(46, 230, 197, 0.22); box-shadow: 0 0 0 0.35cqh #2ee6c5; }
+.wv-opt.wrong { background: rgba(255, 107, 139, 0.32); box-shadow: 0 0 0 0.35cqh #ff6b8b; animation: wv-shake 0.45s; }
+.wv-opt b { position: absolute; right: 2.2cqh; top: 50%; transform: translateY(-50%); font: 900 3.6cqh "Orbiterm Card", system-ui, sans-serif; line-height: 1; }
+.wv-opt.right b::after { content: "✓"; color: #2ee6c5; }
+.wv-opt.wrong b::after { content: "✗"; color: #ff6b8b; }
+.wv-qline { position: absolute; left: 4%; right: 4%; top: 81%; text-align: center; font: 800 3cqh "Orbiterm Card", system-ui, sans-serif; color: #fff4e6; text-shadow: 0 0.2cqh 1.2cqh rgba(0, 0, 0, 0.55); }
+.wv-qline:empty { display: none; }
+.wv-root.asking .wv-big, .wv-root.asking.paused .wv-big { display: none; }
+@keyframes wv-shake { 0%, 100% { translate: 0; } 20% { translate: -1.2cqh 0; } 40% { translate: 1.2cqh 0; } 60% { translate: -0.8cqh 0; } 80% { translate: 0.5cqh 0; } }
+@media (prefers-reduced-motion: reduce) { .wv-opt { transition: none; } .wv-opt.wrong { animation: none; } }
+
+/* ===== The live story from the API (wrapped.js, openRemote): a sandboxed frame over everything, the story draws itself in it. */
+.wr-remote { position: fixed; inset: 0; z-index: 100000; background: #050409; }
+.wr-remote iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: transparent; color-scheme: normal; }

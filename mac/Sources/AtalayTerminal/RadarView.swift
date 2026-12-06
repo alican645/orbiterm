@@ -376,8 +376,19 @@ final class RadarView: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
     }
 
+    /// The API's Orbited story page (orbiterm-api src/orbitedstory.ts) and its files: only our APIs, only that folder.
+    static func isOrbitedStory(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return false }
+        let origin: String
+        if let port = url.port { origin = "\(scheme)://\(host):\(port)" } else { origin = "\(scheme)://\(host)" }
+        let allowed: Set<String> = ["https://api.orbiterm.dev", "https://api-staging.orbiterm.dev", "http://127.0.0.1:4800", "http://localhost:4800"]
+        return allowed.contains(origin) && url.path.hasPrefix("/orbited/story/")
+    }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if action.request.url?.isFileURL == true {
+            decisionHandler(.allow)
+        } else if action.targetFrame?.isMainFrame == false, let url = action.request.url, Self.isOrbitedStory(url) {
+            // Orbited's live story (wrapped.js openRemote): a sandboxed frame from our API, never the page itself.
             decisionHandler(.allow)
         } else {
             if let url = action.request.url { SafeOpen.open(url) }

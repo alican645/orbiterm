@@ -29,3 +29,30 @@
 .hb .hb-sheen { fill: rgba(255, 255, 255, 0.14); }
 .hb .hb-bevel { fill: none; stroke: rgba(255, 255, 255, 0.5); stroke-width: 0.8; }
 .hb .hb-rivets { fill: #6c7681; }
+
+/* ===== the admin plate "root#" (Social.adminMark): drawn only from the server's `admin: true`. A terminal-black plate after
+   name#tag with mono "root" and an orange block-caret cell holding "#"; tight places (.only) get a smaller plate, never the cell alone. Fixed colours,
+   not themed. Same -12deg slant as DANGER. The caret never blinks, anywhere.
+   The word and the cell carry a class each, so the hosts' own `b` / `i` rules (.fc-tl b, .atk-who b ...) don't reach them. ===== */
+:root { --adm-orange: #ff8a1a; --adm-cream: #fff1de; --adm-ink: #1a0d00; }
+.adm {
+  --h: 1rem; --fs: 0.625rem;
+  position: relative; isolation: isolate; display: inline-flex; flex: none; align-items: stretch;
+  height: var(--h); margin: 0 0.25rem 0 0.4375rem; vertical-align: middle; transform: skewX(-12deg);
+  background: #0f0907; box-shadow: inset 0 0 0 1px rgba(255, 241, 222, 0.26), 0 1px 2px rgba(0, 0, 0, 0.5);
+  font-style: normal; text-shadow: none; text-decoration: none; white-space: nowrap; cursor: default; -webkit-user-select: none; user-select: none;
+}
+.adm > b.adm-w { position: relative; z-index: 2; display: flex; align-items: center; width: auto; height: auto; overflow: visible; transform: skewX(12deg); padding: 0 0.3125rem 0 0.375rem;
+  background: none; color: var(--adm-cream); opacity: 1; font: 600 var(--fs)/1 var(--font-mono); letter-spacing: 0; text-decoration: none; text-shadow: none; animation: none; cursor: default; }
+.adm > i.adm-k { position: relative; z-index: 2; flex: none; display: grid; width: calc(var(--h) * 0.68); height: auto; place-items: center; border-radius: 0; background: var(--adm-orange); color: var(--adm-ink); font-style: normal; box-shadow: inset 0 1px 0 rgba(255, 232, 196, 0.55); }
+.adm > i.adm-k svg { display: block; width: 72%; height: 64%; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: square; }
+.adm.tab { --h: 0.875rem; --fs: 0.5625rem; margin: 0 0.25rem 0 0.1875rem; }
+.adm.dgr { --h: 1.25rem; --fs: 0.75rem; margin: 0 0.5rem 0 0; vertical-align: -0.25rem; }
+.adm.lg { --h: 1.5rem; --fs: 0.8125rem; margin: 0 0.25rem; }
+.adm.lg > i.adm-k svg { stroke-width: 1.2; }
+.adm.lg > b.adm-w { text-shadow: 0 0 0.375rem rgba(255, 241, 222, 0.22); } /* the profile only: a terminal's faint phosphor */
+.adm.only { --h: 0.875rem; --fs: 0.5625rem; margin: 0 0.25rem 0 0.3125rem; }
+/* The profile's line under the name: the plate and "Orbiterm team" (no team page to link to yet). */
+.adm-staff { display: inline-flex; align-items: center; gap: 0.5rem; align-self: flex-start; margin: -0.125rem 0 0.125rem; color: var(--txt2); font: 600 0.8125rem/1 var(--font-sans); }
+.adm-staff .adm { margin: 0 0.125rem 0 0.25rem; }
+@media (prefers-reduced-motion: reduce) { .adm, .adm *, .adm::before, .adm::after { animation: none !important; transition: none !important; } }

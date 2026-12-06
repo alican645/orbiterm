@@ -362,12 +362,21 @@ function createTerminals({ onData, onExit, host, extraPath }) {
     killAll() {
       for (const id of [...all.keys()]) this.kill(id);
     },
-    /** The app quits: the host's sessions go on without it, the ones running in the app end. */
+    /**
+     * The app quits: the host's sessions go on without it, the ones running in the app end. Resolves once those have
+     * ended, 3 s at most (an update's installer starts after it).
+     */
     detachAll() {
       const l = link;
       link = null;
       if (l) l.close();
-      for (const [id, t] of [...all]) if (t.pty) this.kill(id);
+      const ended = [];
+      for (const [id, t] of [...all]) {
+        if (!t.pty) continue;
+        ended.push(new Promise((r) => t.pty.onExit(() => r())));
+        this.kill(id);
+      }
+      return Promise.race([Promise.all(ended), new Promise((r) => setTimeout(r, 3000))]);
     },
     has: (id) => all.has(id),
     /** Running in the app itself, so quitting (or an update's restart) would end it. */
