@@ -316,14 +316,17 @@ window.PanelLayout = (() => {
     const pad = 8; // #app's padding
     // Worked out in pixels as before, kept as shares of the page.
     if (drag.k === 'right') {
-      const left = document.getElementById('chats').getBoundingClientRect();
+      // What sits left of the map: the chats list, or the activity bar when the list is docked at the edge.
+      const left = document.getElementById(L.dock === 'edge' ? 'activity' : 'chats').getBoundingClientRect();
       L.rightW = share(Math.max(200, Math.min(r.right - pad - e.clientX - 4, r.right - left.right - 320)), r.width);
     } else if (drag.k === 'bottom') {
       const top = document.getElementById('mapwrap').getBoundingClientRect();
       L.bottomH = share(Math.max(90, Math.min(r.bottom - pad - 22 - 8 - e.clientY - 4, r.bottom - top.top - 22 - 8 - 160)), r.height);
     } else {
       const s = document.getElementById('chats').getBoundingClientRect();
-      L.sessW = share(Math.max(180, Math.min(e.clientX - s.left - 4, r.width * 0.45)), r.width);
+      // At the edge the list reaches over #app's padding: its column starts that much further in.
+      const start = s.left + (L.dock === 'edge' ? pad : 0);
+      L.sessW = share(Math.max(180, Math.min(e.clientX - start - 4, r.width * 0.45)), r.width);
     }
     applyGrid();
   }
@@ -337,6 +340,8 @@ window.PanelLayout = (() => {
       return r.width > 0 && r.height > 0 ? r : null;
     };
     const ses = rect('chats'), map = rect('mapwrap'), right = rect('right'), bottom = rect('bottom');
+    // The chats list's line: before the map, or before the activity bar when the list is docked at the edge.
+    const after = L.dock === 'edge' ? rect('activity') : map;
     const put = (g, box) => {
       g.hidden = off || !box;
       if (g.hidden) return;
@@ -344,7 +349,7 @@ window.PanelLayout = (() => {
     };
     put(grid.right, map && right ? { x: map.right, y: right.top, w: right.left - map.right, h: right.height } : null);
     put(grid.bottom, map && bottom ? { x: bottom.left, y: map.bottom, w: bottom.width, h: bottom.top - map.bottom } : null);
-    put(grid.sess, ses && map ? { x: ses.right, y: ses.top, w: map.left - ses.right, h: ses.height } : null);
+    put(grid.sess, ses && after ? { x: ses.right, y: ses.top, w: after.left - ses.right, h: ses.height } : null);
   }
   const ro = new ResizeObserver(() => placeGridSashes());
   for (const id of ['chats', 'mapwrap', 'right', 'bottom']) {
