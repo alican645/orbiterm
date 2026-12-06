@@ -497,6 +497,8 @@ window.PanelLayout = (() => {
   });
   addEventListener('pointermove', (e) => {
     if (!dockPending || drag) return;
+    // The button isn't held (its release went elsewhere: another window, a dialog): no drag.
+    if (!(e.buttons & 1)) return void (dockPending = null);
     if (Math.hypot(e.clientX - dockPending.x, e.clientY - dockPending.y) < 6) return;
     dockPending = null;
     startDock(e);
