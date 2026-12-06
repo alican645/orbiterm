@@ -483,17 +483,19 @@ window.PanelLayout = (() => {
   }, true);
 
   // ---------- docking: the chats list, by its strip ----------
-  // Pressed on the list's strip (its tag or the empty strip, not its buttons) and moved: a ghost follows the pointer and
+  // Pressed on the list's tag and moved: a ghost follows the pointer and
   // a box shows where the list will dock: near the window's left edge, at the edge (as in the first versions); anywhere
   // else, its own place beside the activity bar. Dropping docks it there; Escape leaves it where it was.
   const EDGE_ZONE = 72;
-  const chatsHead = document.querySelector('#chats > header');
-  if (chatsHead) chatsHead.title = t('layout.dock.drag');
   let dockPending = null;
   app.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || narrow() || drag) return;
-    if (!e.target.closest('#chats > header') || e.target.closest('.sl-hb, input, a')) return;
+    if (!e.target.closest('#chats-tag')) return;
     dockPending = { x: e.clientX, y: e.clientY };
+  });
+  // No text is selected while the list is pressed or dragged (WebKit starts a selection from the press).
+  document.addEventListener('selectstart', (e) => {
+    if (dockPending || (drag && drag.kind === 'dock')) e.preventDefault();
   });
   addEventListener('pointermove', (e) => {
     if (!dockPending || drag) return;
@@ -506,6 +508,7 @@ window.PanelLayout = (() => {
   addEventListener('pointerup', () => (dockPending = null));
 
   function startDock(e) {
+    getSelection()?.removeAllRanges();
     const r = document.getElementById('chats').getBoundingClientRect();
     const ghost = document.createElement('div');
     ghost.className = 'pl-ghost';

@@ -59,8 +59,9 @@ body:has(#app.pl-cols) { cursor: col-resize; }
 .pl-ghost .tag { display: inline-flex; height: 19px; }
 
 /* docking the chats list: its strip is the handle; the box shows where it will dock */
+#chats > header { -webkit-user-select: none; user-select: none; }
 @media not all and (max-width: 920px) {
-  #chats > header { cursor: grab; }
+  #chats > header #chats-tag { cursor: grab; }
 }
 #app.pl-docking, #app.pl-docking * { cursor: grabbing !important; user-select: none; }
 .pl-dock { position: fixed; z-index: 1999; pointer-events: none; border: 1px dashed var(--accent); background: rgba(var(--accent-rgb), 0.12); box-shadow: inset 0 0 28px rgba(var(--accent-rgb), 0.18); transition: left 0.12s ease-out, width 0.12s ease-out; }

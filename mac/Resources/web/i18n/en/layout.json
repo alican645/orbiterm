@@ -12,6 +12,5 @@
   "menu.reset": "reset layout",
   "menu.tip": "drag a strip to move · drag the lines to size",
   "menu.chats": "CHATS PANEL",
-  "dock.edge": "at the window's edge",
-  "dock.drag": "Drag to the window's edge to dock it there"
+  "dock.edge": "at the window's edge"
 }
