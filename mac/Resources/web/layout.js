@@ -270,12 +270,18 @@ window.PanelLayout = (() => {
     if (drag.kind === 'sash') onSashMove(e);
     else if (drag.kind === 'grid') onGridMove(e);
     else if (drag.kind === 'move') onMoveMove(e);
+    else if (drag.kind === 'dock') onDockMove(e);
   });
   addEventListener('pointerup', (e) => {
     if (drag && drag.kind === 'move') return onMoveEnd(e, false);
+    if (drag && drag.kind === 'dock') return onDockEnd(false);
     endDrag();
   });
-  addEventListener('pointercancel', () => (drag && drag.kind === 'move' ? onMoveEnd(null, true) : endDrag()));
+  addEventListener('pointercancel', () => {
+    if (drag && drag.kind === 'move') return onMoveEnd(null, true);
+    if (drag && drag.kind === 'dock') return onDockEnd(true);
+    endDrag();
+  });
   app.addEventListener('dblclick', (e) => {
     const s = e.target.closest('.pl-sash');
     if (!s) return;
@@ -467,11 +473,90 @@ window.PanelLayout = (() => {
     if (drag && drag.kind === 'move') {
       e.stopImmediatePropagation();
       onMoveEnd(null, true);
+    } else if (drag && drag.kind === 'dock') {
+      e.stopImmediatePropagation();
+      dockCancel();
     } else if (menu) {
       e.stopImmediatePropagation();
       closeMenu();
     }
   }, true);
+
+  // ---------- docking: the chats list, by its strip ----------
+  // Pressed on the list's strip (its tag or the empty strip, not its buttons) and moved: a ghost follows the pointer and
+  // a box shows where the list will dock: near the window's left edge, at the edge (as in the first versions); anywhere
+  // else, its own place beside the activity bar. Dropping docks it there; Escape leaves it where it was.
+  const EDGE_ZONE = 72;
+  const chatsHead = document.querySelector('#chats > header');
+  if (chatsHead) chatsHead.title = t('layout.dock.drag');
+  let dockPending = null;
+  app.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || narrow() || drag) return;
+    if (!e.target.closest('#chats > header') || e.target.closest('.sl-hb, input, a')) return;
+    dockPending = { x: e.clientX, y: e.clientY };
+  });
+  addEventListener('pointermove', (e) => {
+    if (!dockPending || drag) return;
+    if (Math.hypot(e.clientX - dockPending.x, e.clientY - dockPending.y) < 6) return;
+    dockPending = null;
+    startDock(e);
+  });
+  addEventListener('pointerup', () => (dockPending = null));
+
+  function startDock(e) {
+    const r = document.getElementById('chats').getBoundingClientRect();
+    const ghost = document.createElement('div');
+    ghost.className = 'pl-ghost';
+    ghost.innerHTML = `<span class="tag"></span>`;
+    ghost.querySelector('.tag').textContent = document.getElementById('chats-tag')?.textContent.trim() || 'chats';
+    Object.assign(ghost.style, { width: `${Math.min(r.width, 320)}px`, height: `${Math.min(r.height, 160)}px` });
+    document.body.appendChild(ghost);
+    const preview = document.createElement('div');
+    preview.className = 'pl-dock';
+    document.body.appendChild(preview);
+    drag = { kind: 'dock', ghost, preview, to: L.dock, dx: Math.min(e.clientX - r.left, 300), dy: Math.min(e.clientY - r.top, 12) };
+    app.classList.add('pl-docking');
+    onDockMove(e);
+  }
+
+  // Where the list would be: where it is, or the other place (its column is the same width in both).
+  function dockBox(to) {
+    const c = document.getElementById('chats').getBoundingClientRect();
+    const pad = 8, bar = 48; // #app's padding and gap, the activity bar
+    if (to === L.dock) return { x: c.left, w: c.width, y: c.top, h: c.height };
+    const a = app.getBoundingClientRect();
+    return to === 'edge'
+      ? { x: 0, w: c.width + pad, y: c.top, h: c.height }
+      : { x: a.left + pad + bar + pad, w: c.width - pad, y: c.top, h: c.height };
+  }
+
+  function onDockMove(e) {
+    if (drag.cancelled) return;
+    drag.ghost.style.transform = `translate(${e.clientX - drag.dx}px, ${e.clientY - drag.dy}px)`;
+    drag.to = e.clientX < EDGE_ZONE ? 'edge' : 'home';
+    const b = dockBox(drag.to);
+    Object.assign(drag.preview.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
+  }
+
+  // Escape: the ghost and the box go; the drag ends when the button is let go (its click is swallowed then too).
+  function dockCancel() {
+    drag.cancelled = true;
+    drag.ghost.remove();
+    drag.preview.remove();
+    app.classList.remove('pl-docking');
+  }
+
+  function onDockEnd(cancel) {
+    const { to, cancelled } = drag;
+    if (!cancelled) dockCancel();
+    drag = null;
+    // The press began on the strip: its click (the tag folds the saved chats) isn't one.
+    const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+    addEventListener('click', swallow, { capture: true, once: true });
+    setTimeout(() => removeEventListener('click', swallow, true), 0);
+    if (!cancel && !cancelled) setDock(to);
+    if (waiting) setTimeout(() => importLayout(waiting.v), 0);
+  }
 
   // ---------- the panels menu, in the top bar ----------
   let menu = null;
@@ -489,7 +574,10 @@ window.PanelLayout = (() => {
     if (!menu) return;
     const row = (id) =>
       `<button type="button" class="pl-row${isHidden(id) ? '' : ' on'}" data-id="${id}"><i class="pl-sw"><i></i></i><span>${esc(nameOf(id))}</span></button>`;
+    const edge = L.dock === 'edge';
     menu.innerHTML =
+      `<div class="pl-h">${esc(t('layout.menu.chats'))}</div>` +
+      `<button type="button" class="pl-row pl-dockrow${edge ? ' on' : ''}" aria-pressed="${edge}"><i class="pl-sw"><i></i></i><span>${esc(t('layout.dock.edge'))}</span></button>` +
       `<div class="pl-h">${esc(t('layout.menu.right'))}</div>` + L.right.map(row).join('') +
       `<div class="pl-h">${esc(t('layout.menu.bottom'))}</div>` + L.bottom.map(row).join('') +
       `<div class="pl-foot"><button type="button" class="pl-reset">${esc(t('layout.menu.reset'))}</button></div>` +
@@ -505,6 +593,7 @@ window.PanelLayout = (() => {
     menu.style.right = `${Math.round(innerWidth - r.right)}px`;
     btn.classList.add('on');
     menu.addEventListener('click', (e) => {
+      if (e.target.closest('.pl-dockrow')) return setDock(L.dock === 'edge' ? 'home' : 'edge');
       const row = e.target.closest('.pl-row');
       if (row) return setHidden(row.dataset.id, !isHidden(row.dataset.id));
       if (e.target.closest('.pl-reset')) {

@@ -58,6 +58,13 @@ body:has(#app.pl-cols) { cursor: col-resize; }
 .pl-ghost { position: fixed; left: 0; top: 0; z-index: 2000; pointer-events: none; border: 1px solid var(--accent); background: rgba(var(--panel-rgb), 0.85); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 24px rgba(var(--accent-rgb), 0.3); opacity: 0.92; }
 .pl-ghost .tag { display: inline-flex; height: 19px; }
 
+/* docking the chats list: its strip is the handle; the box shows where it will dock */
+@media not all and (max-width: 920px) {
+  #chats > header { cursor: grab; }
+}
+#app.pl-docking, #app.pl-docking * { cursor: grabbing !important; user-select: none; }
+.pl-dock { position: fixed; z-index: 1999; pointer-events: none; border: 1px dashed var(--accent); background: rgba(var(--accent-rgb), 0.12); box-shadow: inset 0 0 28px rgba(var(--accent-rgb), 0.18); transition: left 0.12s ease-out, width 0.12s ease-out; }
+
 /* the strip's hide button: there when the pointer is over the panel */
 .pl-btn { flex: none; width: 19px; height: 19px; margin: 0 1px 0 -4px; padding: 0; border: 0; background: none; color: var(--dim); font: 700 13px/19px var(--font); cursor: pointer; opacity: 0; transition: opacity 0.12s; }
 .pl-panel:hover .pl-btn { opacity: 1; }
