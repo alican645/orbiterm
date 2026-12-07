@@ -150,7 +150,9 @@ window.Cloud = (() => {
     else if (shown === 'friends') meCard();
     // Friends and messages need a signed-in Mac, with its name (a suspended account gets none of them).
     if (s.registered && s.hackerName && s.reachable && !s.suspended && !Social.state()) Social.load();
-    if (s.registered && s.hackerName && s.reachable && (!!s.suspended !== sxSuspended || Date.now() - sxAt > 15 * 60e3)) {
+    // Restrictions too while suspended: a 403 account_suspended at launch leaves `registered` unset, yet v1/me/sanctions still
+    // answers (the API's routes.ts SUSPENDED_OK).
+    if (s.reachable && ((s.registered && s.hackerName) || s.suspended) && (!!s.suspended !== sxSuspended || Date.now() - sxAt > 15 * 60e3)) {
       sxSuspended = !!s.suspended;
       loadSanctions();
     }
