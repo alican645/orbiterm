@@ -2468,6 +2468,8 @@ function chatInfo(id, c) {
     acct: acctWin.view(id, c, s, tool),
     // Copy Claude's Last Reply has a reply to copy: Claude, Codex or Antigravity runs here (mcp.js reads their records).
     canCopyReply: !!s || (!!tool && ['Codex', 'Antigravity'].includes(tool.name)),
+    // The speed reader's button (pages/reader.js): any AI runs here, Cursor too (its reply is read from its own records).
+    canRead: !!ai,
   };
 }
 
@@ -3004,7 +3006,7 @@ function hudOf(f) {
     info: f.last.get(id) || {}, tabs: f.tabs.length, split: true, pinned: !!f.pinned,
     env: { open: !!c.envOpen, dirty: !!c.envDirty },
     ship: ship && ship.sent ? JSON.parse(ship.sent) : null,
-    keys: { copyReply: shortcuts.label(shortcuts.combo('copyReply')), envFiles: shortcuts.label(shortcuts.combo('envFiles')) },
+    keys: { copyReply: shortcuts.label(shortcuts.combo('copyReply')), speedRead: shortcuts.label(shortcuts.combo('speedRead')), envFiles: shortcuts.label(shortcuts.combo('envFiles')) },
   };
 }
 
@@ -3134,6 +3136,7 @@ ipcMain.on('term:tabs', (e, q) => {
         case 'star': return void (toggleFavoriteOf(id, c) || shell.beep());
         case 'end': return void endAsked(id);
         case 'copy': return send(c.page, 'term:do', { action: 'copyReply' });
+        case 'read': return readerToggle(id, c, false);
         case 'env': return send(c.page, 'term:env');
         case 'acct': return acctMenuAt(id, c, f.win, at, menuShown('acct'));
         case 'shipChip': return shipChip(shipWinOfChat(c));
@@ -4281,6 +4284,91 @@ ipcMain.handle('term:copyReply', async (e) => {
   }
   clipboard.writeText(text);
   return { ok: true, chars: text.length };
+});
+
+// The speed reader (pages/reader.js, the Mac's SpeedReader.swift): the reply it reads, whether the AI is still writing it
+// and which AI it is ({ text, busy, ai }; text null with no reply yet), from the same records Copy Last Reply reads.
+ipcMain.handle('term:readerText', async (e) => {
+  const found = chatOf(e);
+  if (!found) return { text: null, busy: false, ai: 'claude' };
+  const [id, c] = found;
+  let r = null;
+  try {
+    r = typeof mcp.replyOfTab === 'function' ? await mcp.replyOfTab(id, c.sessionId || null) : null;
+  } catch {}
+  let busy = !!(r && r.busy);
+  try {
+    const info = chatInfo(id, c);
+    if (!busy && info.chat) busy = info.status === 'busy' || (!!info.tool && info.toolStatus === 'busy');
+  } catch {}
+  return { text: r && typeof r.text === 'string' ? r.text : null, busy, ai: r && ['claude', 'codex', 'agy', 'cursor'].includes(r.ai) ? r.ai : 'claude' };
+});
+// Its settings, the Mac's UserDefaults keys: the pace (25-2000, 275 until set; synced, below), the word's size (10-200, 0 =
+// automatic) and the words at a time (1-6), both of this PC only. `q.set` changes some; the answer is all three.
+const READER = { wpm: ['readerWpm', 25, 2000, 275], font: ['readerFontSize', 10, 200, 0], chunk: ['readerChunk', 1, 6, 1] };
+const readerPrefs = () => {
+  const out = {};
+  for (const [name, [key, lo, hi, def]] of Object.entries(READER)) {
+    const v = Math.trunc(Number(settings.get(key)));
+    out[name] = !v ? def : Math.min(hi, Math.max(lo, v));
+  }
+  return out;
+};
+ipcMain.handle('term:readerPrefs', (e, q) => {
+  if (!chatOf(e)) return readerPrefs();
+  const want = q && typeof q.set === 'object' && q.set ? q.set : {};
+  for (const [name, [key, lo, hi]] of Object.entries(READER)) {
+    const v = want[name];
+    if (Number.isInteger(v) && v >= lo && v <= hi) settings.set(key, v);
+  }
+  return readerPrefs();
+});
+// The pace set from outside (Settings sync, account.js's reader.wpm): the terminals with a reader open take it at once.
+function readerWpm(body) {
+  if (typeof body.wpm === 'number') {
+    const v = body.wpm;
+    if (!Number.isInteger(v) || v < 25 || v > 2000) return { ok: false };
+    settings.set('readerWpm', v);
+    for (const c of chats.values()) send(c.page, 'term:readerWpm', v);
+    return { ok: true };
+  }
+  const v = Math.trunc(Number(settings.get('readerWpm')));
+  // None while never set here, so the default isn't pushed as a change.
+  return v ? { wpm: v } : {};
+}
+// One speed reader to a window (the Mac's toggleSpeedRead): the pane that has one open tells (term:readerState). Opening on
+// another pane (its button) closes the first; the key or menu item from another pane only closes the open one.
+function readerToggle(id, c, button) {
+  const f = c.frame;
+  if (!f) return;
+  const open = f.reader && chats.has(f.reader) ? f.reader : null;
+  if (open) {
+    send(chats.get(open).page, 'term:do', { action: 'speedReadClose' });
+    f.reader = null;
+    if (open === id || !button) return;
+  }
+  send(c.page, 'term:do', { action: 'speedReadOpen' });
+}
+ipcMain.on('term:readerToggle', (e, q) => {
+  const found = chatOf(e);
+  if (found) readerToggle(found[0], found[1], !!(q && q.button));
+});
+ipcMain.on('term:readerState', (e, q) => {
+  const found = chatOf(e);
+  if (!found || !found[1].frame) return;
+  const f = found[1].frame;
+  if (q && q.open === true) f.reader = found[0];
+  else if (f.reader === found[0]) f.reader = null;
+});
+// When it closes and showed a word: the reading stats, once, fire and forget (POST v1/reader/sessions, the Mac's report()).
+ipcMain.on('term:readerReport', (e, b) => {
+  if (!chatOf(e) || !b || typeof b !== 'object') return;
+  const int = (v, lo, hi) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.trunc(v))) : lo);
+  const body = {
+    ai: ['claude', 'codex', 'agy', 'cursor'].includes(b.ai) ? b.ai : 'claude', words: int(b.words, 0, 100_000), wordsRead: int(b.wordsRead, 0, 100_000),
+    wpm: int(b.wpm, 25, 2000), ms: int(b.ms, 0, 86_400_000), finished: b.finished === true,
+  };
+  Promise.resolve(cloud.appCall('POST', 'v1/reader/sessions', body)).catch(() => {});
 });
 
 // What a paste would bring (pages/terminal.js decides what to type): the files copied in Explorer, or a picture with no
@@ -5701,6 +5789,7 @@ ipcMain.handle('atl:post', async (e, name, body) => {
           if (e.sender !== pageOf(dashView)) throw new Error('not this page');
           return await shareCard.handle(body);
         }
+        if (body.type === 'readerWpm') return readerWpm(body);
         if (body.type === 'terminalFont') return await terminalFont(body.size, body.family);
         if (body.type === 'terminalFonts') return { families: await termFont.families() };
         if (body.type === 'refresh') return await cloud.handle(body), cloudState();
@@ -5743,13 +5832,14 @@ const focusedChat = () => {
 // The menu's items that act on the terminal in front (the Mac's Edit and View items for it): its page does them
 // (term:do). Their keys are Settings › Shortcuts' (shortcuts.js), kept out of the shell by the page (window.__keys).
 const TERMINAL_ITEMS = [
-  'copyReply', 'find', 'findNext', 'findPrevious', 'findSelection', 'clearBuffer',
+  'copyReply', 'speedRead', 'find', 'findNext', 'findPrevious', 'findSelection', 'clearBuffer',
   'scrollLineUp', 'scrollLineDown', 'scrollPageUp', 'scrollPageDown', 'scrollTop', 'scrollBottom',
 ];
 // The page's names for them where they differ (term:do's actions; copyReply asks back for the reply, term:copyReply).
 const TERM_DO = { findSelection: 'useSelectionForFind' };
 function terminalDo(id) {
   const f = focusedChat();
+  if (f && id === 'speedRead') return readerToggle(f[0], f[1], false);
   if (f) send(f[1].page, 'term:do', { action: TERM_DO[id] || id });
 }
 // On only while a terminal window has the keys: a disabled item's keys go on to the page (the dashboard's editor keeps
@@ -6002,6 +6092,8 @@ function buildMenu() {
         // (syncTerminalItems).
         { type: 'separator' },
         terminalItem('copyReply', tr('menu.copyReply')),
+        // The speed reader over the pane in front (the Mac's Edit › Speed-Read Last Reply, ⇧⌘R); again, it closes.
+        terminalItem('speedRead', tr('menu.speedRead')),
         { type: 'separator' },
         terminalItem('find', tr('menu.find')),
         terminalItem('findNext', tr('menu.findNext')),

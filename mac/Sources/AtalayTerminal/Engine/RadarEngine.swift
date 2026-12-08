@@ -1577,7 +1577,10 @@ final class RadarEngine {
         if O.log == nil, now - O.logChecked > 30_000 {
             O.logChecked = now
             let claimed = Set(others.values.compactMap { $0 !== O && $0.endedAt == 0 ? $0.log : nil })
-            if let path = Self.codexLog(cwd: cwd, since: since, excluding: claimed) {
+            // A saved conversation resumed here keeps writing its old log, which may sit in a day older than a week.
+            let folder = URL(fileURLWithPath: cwd).standardizedFileURL.path
+            let saved = history.values.filter { $0.tool == "codex" && $0.cwd == folder }.map(\.path)
+            if let path = Self.codexLog(cwd: cwd, since: since, excluding: claimed, saved: saved) {
                 O.log = path
                 O.logOffset = 0
             }
@@ -2772,30 +2775,33 @@ final class RadarEngine {
 
     /// The newest unclaimed Codex log of the last week begun in `cwd` and written since `since` (seconds). A log belongs
     /// to one live process: without `excluding`, two Codex chats in the same folder both followed whichever wrote last.
-    private static func codexLog(cwd: String, since: Double, excluding: Set<String>) -> String? {
+    private static func codexLog(cwd: String, since: Double, excluding: Set<String>, saved: [String] = []) -> String? {
         let root = (ProcessInfo.processInfo.environment["CODEX_HOME"] ?? HOME + "/.codex") + "/sessions"
         let fm = FileManager.default
         var found: (path: String, score: Double, mtime: Double)?
         let day = DateFormatter()
         day.dateFormat = "yyyy/MM/dd"
+        var paths: [String] = []
         for back in 0..<7 {
             let dir = root + "/" + day.string(from: Date().addingTimeInterval(Double(-back) * 86_400))
-            for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where name.hasSuffix(".jsonl") {
-                let path = dir + "/" + name
-                guard !excluding.contains(path) else { continue }
-                guard let mtime = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
-                      mtime.timeIntervalSince1970 >= since - 5,
-                      let fh = FileHandle(forReadingAtPath: path) else { continue }
-                let head = fh.readData(ofLength: 64 << 10)
-                try? fh.close()
-                guard let first = head.split(separator: 0x0A).first,
-                      let j = try? JSONSerialization.jsonObject(with: Data(first)) as? [String: Any],
-                      (j["payload"] as? [String: Any])?["cwd"] as? String == cwd else { continue }
-                let created = parseISO(j["timestamp"] as? String)
-                let score = created > 0 ? abs(created / 1000 - since) : abs(mtime.timeIntervalSince1970 - since)
-                if found == nil || score < found!.score || (score == found!.score && mtime.timeIntervalSince1970 > found!.mtime) {
-                    found = (path, score, mtime.timeIntervalSince1970)
-                }
+            for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where name.hasSuffix(".jsonl") { paths.append(dir + "/" + name) }
+        }
+        // The folder's saved conversations too: `codex resume` of an older one writes on in its log of that day.
+        paths += saved.filter { !paths.contains($0) }
+        for path in paths {
+            guard !excluding.contains(path) else { continue }
+            guard let mtime = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
+                  mtime.timeIntervalSince1970 >= since - 5,
+                  let fh = FileHandle(forReadingAtPath: path) else { continue }
+            let head = fh.readData(ofLength: 64 << 10)
+            try? fh.close()
+            guard let first = head.split(separator: 0x0A).first,
+                  let j = try? JSONSerialization.jsonObject(with: Data(first)) as? [String: Any],
+                  (j["payload"] as? [String: Any])?["cwd"] as? String == cwd else { continue }
+            let created = parseISO(j["timestamp"] as? String)
+            let score = created > 0 ? abs(created / 1000 - since) : abs(mtime.timeIntervalSince1970 - since)
+            if found == nil || score < found!.score || (score == found!.score && mtime.timeIntervalSince1970 > found!.mtime) {
+                found = (path, score, mtime.timeIntervalSince1970)
             }
         }
         return found?.path

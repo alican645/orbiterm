@@ -908,12 +908,15 @@ function agyLog(file, mtime, id) {
   return log;
 }
 
-// The newest unclaimed Codex log of the last week begun in `cwd` and written since `since` (ms). One live process owns
-// one rollout; otherwise two Codex terminals in the same folder both follow whichever rollout was written last.
-function codexLog(cwd, since, excluding = new Set()) {
+// The newest unclaimed Codex log of the last week begun in `cwd` and written since `since` (ms), and `saved`: the logs of the
+// folder's saved conversations (Codex's history, scanCodexHistory), which `codex resume` of an older one writes on in its
+// log of that day (the Mac's RadarEngine.codexLog(…, saved:)). One live process owns one rollout; otherwise two Codex
+// terminals in the same folder both follow whichever rollout was written last.
+function codexLog(cwd, since, excluding = new Set(), saved = []) {
   const root = path.join(process.env.CODEX_HOME || path.join(HOME, '.codex'), 'sessions');
   const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
   let found = null;
+  const files = [];
   for (let back = 0; back < 7; back++) {
     const d = new Date(Date.now() - back * 86_400_000);
     const dir = path.join(root, String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0'));
@@ -923,30 +926,31 @@ function codexLog(cwd, since, excluding = new Set()) {
     } catch {
       continue;
     }
-    for (const name of names) {
-      if (!name.endsWith('.jsonl')) continue;
-      const file = path.join(dir, name);
-      if (excluding.has(file)) continue;
-      let st;
-      try {
-        st = fs.statSync(file);
-      } catch {
-        continue;
-      }
-      if (st.mtimeMs < since - 5000) continue;
-      try {
-        const fd = fs.openSync(file, 'r');
-        const head = Buffer.alloc(Math.min(st.size, 64 << 10));
-        fs.readSync(fd, head, 0, head.length, 0);
-        fs.closeSync(fd);
-        const meta = JSON.parse(head.toString('utf8').split('\n')[0]);
-        if (meta && meta.payload && meta.payload.cwd && same(meta.payload.cwd, cwd)) {
-          const created = parseISO(meta.timestamp) || st.mtimeMs;
-          const score = Math.abs(created - since);
-          if (!found || score < found.score || (score === found.score && st.mtimeMs > found.mtime)) found = { file, score, mtime: st.mtimeMs };
-        }
-      } catch {}
+    for (const name of names) if (name.endsWith('.jsonl')) files.push(path.join(dir, name));
+  }
+  const listed = new Set(files);
+  for (const file of saved) if (typeof file === 'string' && file && !listed.has(file)) files.push(file);
+  for (const file of files) {
+    if (excluding.has(file)) continue;
+    let st;
+    try {
+      st = fs.statSync(file);
+    } catch {
+      continue;
     }
+    if (st.mtimeMs < since - 5000) continue;
+    try {
+      const fd = fs.openSync(file, 'r');
+      const head = Buffer.alloc(Math.min(st.size, 64 << 10));
+      fs.readSync(fd, head, 0, head.length, 0);
+      fs.closeSync(fd);
+      const meta = JSON.parse(head.toString('utf8').split('\n')[0]);
+      if (meta && meta.payload && meta.payload.cwd && same(meta.payload.cwd, cwd)) {
+        const created = parseISO(meta.timestamp) || st.mtimeMs;
+        const score = Math.abs(created - since);
+        if (!found || score < found.score || (score === found.score && st.mtimeMs > found.mtime)) found = { file, score, mtime: st.mtimeMs };
+      }
+    } catch {}
   }
   return found ? found.file : null;
 }
@@ -4370,7 +4374,10 @@ class RadarEngine {
     if (!O.log && now - (O.logChecked || 0) > 30_000) {
       O.logChecked = now;
       const claimed = new Set([...this.others.values()].filter((x) => x !== O && x.endedAt === 0 && x.log).map((x) => x.log));
-      const found = codexLog(cwd, started, claimed);
+      // A saved conversation resumed here keeps writing its old log, which may sit in a day older than a week.
+      const folder = path.resolve(cwd).toLowerCase();
+      const saved = [...this.history.values()].filter((h) => h.tool === 'codex' && h.cwd && path.resolve(h.cwd).toLowerCase() === folder).map((h) => h.path);
+      const found = codexLog(cwd, started, claimed, saved);
       if (found) {
         O.log = found;
         O.logOffset = 0;
