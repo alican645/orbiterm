@@ -410,7 +410,8 @@
 .tk.glitch .tk-center { animation: tk-shift 0.24s steps(4) infinite; }
 .tk-band { width: min(24vw, 340px); margin-bottom: 2.5vh; opacity: 0; }
 .tk-band.on { animation: tk-band 0.7s cubic-bezier(0.2, 1.4, 0.45, 1) both; }
-.tk-title { position: relative; color: #fff; font-size: min(15vw, 24vh); font-weight: 800; line-height: 1; letter-spacing: 0.04em; white-space: nowrap; text-shadow: 0 0 0.1em rgba(var(--rc), 0.95), 0 0 0.45em rgba(var(--rc), 0.55); }
+/* --n: the title's letters (messages.js). A long one (SEVİYE ATLADIN) gets smaller so its one line fits the screen. */
+.tk-title { position: relative; color: #fff; font-size: min(15vw, 24vh, calc(120vw / var(--n, 8))); font-weight: 800; line-height: 1; letter-spacing: 0.04em; white-space: nowrap; text-shadow: 0 0 0.1em rgba(var(--rc), 0.95), 0 0 0.45em rgba(var(--rc), 0.55); }
 .tk-title::before, .tk-title::after { content: attr(data-text); position: absolute; left: 0; top: 0; text-shadow: none; mix-blend-mode: screen; }
 .tk-title::before { color: rgba(var(--amber-rgb), 0.85); transform: translateX(-0.035em); clip-path: inset(0 0 52% 0); animation: tk-slice-a 0.7s steps(5) infinite; }
 .tk-title::after { color: rgba(var(--red-rgb), 0.85); transform: translateX(0.035em); clip-path: inset(50% 0 0 0); animation: tk-slice-b 0.55s steps(4) infinite; }

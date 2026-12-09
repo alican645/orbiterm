@@ -924,7 +924,7 @@ window.Messages = (() => {
       `<div class="tk-veil"></div><div class="tk-noise"></div><canvas class="tk-confetti"></canvas><div class="tk-bars">${bars}</div>` +
       '<pre class="tk-log"></pre><div class="tk-center">' +
       (c.rankUp ? Xp.headband(c.level, 'tk-band') : '') +
-      '<div class="tk-title" data-text=""><span></span></div>' +
+      `<div class="tk-title" data-text="" style="--n:${[...word].length}"><span></span></div>` +
       `<div class="tk-sub">${subHTML}</div>` +
       `<div class="tk-lv">${esc(lv)}</div></div><div class="tk-hint">${esc(t('messages.takeover.hint'))}</div><div class="tk-scan"></div>`;
     document.body.appendChild(el);
