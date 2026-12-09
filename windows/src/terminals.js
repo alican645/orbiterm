@@ -35,13 +35,46 @@ function shellFor() {
   return { file, args: ['-NoLogo'], run: (cmd) => ['-NoLogo', '-NoExit', '-Command', cmd] };
 }
 
+/**
+ * Windows' search for a program on PATH, in Node rather than where.exe: where.exe writes in the console's code page, and
+ * a folder named with Ö, ı or ’ came back changed (a path that doesn't exist). `env` and `statSync` are the process's,
+ * or a test's. Only fully qualified folders, never the current one: a claude.exe or codex.cmd left in the app's own
+ * folder isn't taken for the real one. A name with an extension PATHEXT lists is looked for as it is; one without, with
+ * each of PATHEXT's in turn (npm's extensionless shell script beside its .cmd can't run on Windows).
+ */
+function scanPath(name, { env = process.env, statSync = fs.statSync } = {}) {
+  if (typeof name !== 'string' || !name || /[\\/]/.test(name)) return null;
+  // Windows' variable names are any case (Path, PATH); the first that has a value.
+  const get = (key) => env[Object.keys(env).find((k) => k.toUpperCase() === key.toUpperCase() && env[k]) || ''] || '';
+  const seen = new Set();
+  const once = (key) => !seen.has(key) && !!seen.add(key);
+  let exts = get('PATHEXT').split(';').map((e) => e.trim()).filter((e) => e.length > 1 && e[0] === '.' && once(e.toUpperCase()));
+  if (!exts.length) exts = ['.COM', '.EXE', '.BAT', '.CMD'];
+  const ext = path.win32.extname(name).toUpperCase();
+  const names = exts.some((e) => e.toUpperCase() === ext) ? [name] : [...(ext ? [name] : []), ...exts.map((e) => name + e)];
+  seen.clear();
+  // Split at the semicolons outside double quotes ("C:\a;b\bin" is one folder), then the quotes go, as cmd.exe has it.
+  for (const part of get('PATH').match(/(?:[^;"]|"[^"]*"?)+/g) || []) {
+    const dir = part.replace(/"/g, '').replace(/%([^%]+)%/g, (m, v) => get(v) || m).trim();
+    // X:\…, \\host\share…, \\?\X:\… or \\?\UNC\host\share…; not \bin, C:bin or an unexpanded %VAR%.
+    const full = /^[a-z]:[\\/]/i.test(dir) || /^\\\\\?\\(?:[a-z]:\\|UNC\\[^\\]+\\[^\\]+)/i.test(dir) || /^[\\/]{2}(?![?.][\\/])[^\\/]+[\\/][^\\/]+/.test(dir);
+    if (!full || !once(dir.replace(/[\\/]+$/, '').toLowerCase())) continue;
+    for (const n of names) {
+      const file = /[\\/]$/.test(dir) ? dir + n : `${dir}\\${n}`;
+      // Unbounded: a folder on an unreachable share holds this stat as long as Windows waits (where.exe was cut at 3 s).
+      try {
+        if (statSync(file).isFile()) return file;
+      } catch {}
+    }
+  }
+  return null;
+}
+
 /** A program on PATH (with Windows' extensions), or null. */
 function which(name) {
   try {
-    // where.exe looks in its current folder before PATH: run from System32, a claude.exe or codex.cmd left in the app's
-    // own folder isn't taken for the real one.
-    const cwd = WIN ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') : undefined;
-    const out = execFileSync(WIN ? 'where.exe' : 'which', [name], { cwd, encoding: 'utf8', windowsHide: true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
+    if (WIN) return scanPath(name);
+    const out = execFileSync('which', [name], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
     return out.split(/\r?\n/).map((s) => s.trim()).find(Boolean) || null;
   } catch {
     return null;
@@ -392,4 +425,4 @@ function createTerminals({ onData, onExit, host, extraPath }) {
 }
 
 // childEnvironment too: notesai.js runs the AI tools' own `mcp add` with it.
-module.exports = { createTerminals, which, childEnvironment, quote, accountPrefix };
+module.exports = { createTerminals, which, scanPath, childEnvironment, quote, accountPrefix };
