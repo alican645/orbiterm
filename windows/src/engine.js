@@ -908,12 +908,20 @@ function agyLog(file, mtime, id) {
   return log;
 }
 
+// A path as Codex keeps it on Windows (its database and its logs' session_meta), without the \\?\ it puts before a
+// folder's (not a log's).
+const plainPath = (p) => String(p || '').replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '');
+
 // The newest unclaimed Codex log of the last week begun in `cwd` and written since `since` (ms). One live process owns
 // one rollout; otherwise two Codex terminals in the same folder both follow whichever rollout was written last.
 function codexLog(cwd, since, excluding = new Set()) {
   const root = path.join(process.env.CODEX_HOME || path.join(HOME, '.codex'), 'sessions');
-  // Codex writes the log's cwd with \\?\ before it on Windows; the process's own folder has none.
-  const same = (a, b) => path.resolve(plainPath(a)).toLowerCase() === path.resolve(plainPath(b)).toLowerCase();
+  // Codex writes the log's cwd with \\?\ before it on Windows; the process's own folder has none. An empty one is no
+  // folder (path.resolve would make it this app's own).
+  const same = (a, b) => {
+    const x = plainPath(a), y = plainPath(b);
+    return !!x && !!y && path.resolve(x).toLowerCase() === path.resolve(y).toLowerCase();
+  };
   let found = null;
   for (let back = 0; back < 7; back++) {
     const d = new Date(Date.now() - back * 86_400_000);
@@ -951,9 +959,6 @@ function codexLog(cwd, since, excluding = new Set()) {
   }
   return found ? found.file : null;
 }
-
-// A path as Codex keeps it in its database on Windows, without the \\?\ it puts before some (a folder's, not a log's).
-const plainPath = (p) => String(p || '').replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '');
 
 // The conversation another AI tool's process is in, when the tool keeps them: Antigravity's own, and a Codex's is its
 // log's, so the chats list shows a running one once, as that saved conversation.
