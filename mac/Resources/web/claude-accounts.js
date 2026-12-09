@@ -242,7 +242,9 @@
         `<label>${E(t('accounts.new.name'))} <input class="ac-name" value="${E(accounts.some((a) => ['work', t('accounts.new.workName').toLowerCase()].includes(a.label.toLowerCase())) ? t('accounts.new.defaultName') : '')}" maxlength="24" aria-label="${E(t('accounts.rename.aria'))}" spellcheck="false" autocomplete="off"><span class="sw" role="group" aria-label="${E(t('accounts.colour'))}">${hues.map((h, i) => `<i class="${i ? '' : 'on'}" data-h="${E(h)}" style="--ah:${E(h)}" role="button" tabindex="0" aria-pressed="${i ? 'false' : 'true'}" aria-label="${E(t('accounts.colour.n', { n: HUES.indexOf(h) + 1 }))}"></i>`).join('')}</span></label>` +
         `<div class="btns"><button type="button" class="st-btn primary ac-go">${E(t('accounts.new.go'))}</button><button type="button" class="st-btn ac-no">${E(t('accounts.cancel'))}</button></div>${formError ? `<p class="ac-err" role="alert">${E(formError)}</p>` : ''}</div>`;
     } else {
-      body += `<button type="button" class="hk-row st-row ac-add ac-open"><span class="st-l"><b>+ ${E(t(multi ? 'accounts.add.btn.many' : 'accounts.add.btn.one'))}</b><small>${E(t('accounts.add.btn.sub'))}</small></span></button>`;
+      body += `<button type="button" class="hk-row st-row ac-add ac-open"><span class="st-l"><b>+ ${E(t(multi ? 'accounts.add.btn.many' : 'accounts.add.btn.one'))}</b><small>${E(t('accounts.add.btn.sub'))}</small></span></button>` +
+        // An add or a sign-in that failed after the form closed (or without it).
+        (formError ? `<p class="ac-err" role="alert">${E(formError)}</p>` : '');
     }
     return `<section class="st-group st-accts"><h3 class="st-h">${E(t('accounts.group.title'))}</h3><div class="st-box">${body}</div>` +
       `<p class="st-note">${E(t('accounts.group.note'))}</p></section>`;

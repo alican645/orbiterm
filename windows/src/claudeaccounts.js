@@ -11,6 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 const cp = require('child_process');
 const { which, childEnvironment, accountPrefix } = require('./terminals');
+const { findClaude, claudeCommand } = require('./claudecli');
 
 const WIN = process.platform === 'win32';
 const HOME = os.homedir();
@@ -313,7 +314,7 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
   };
 
   /**
-   * Runs `claude <args>` through PowerShell (where `claude` is on the PATH, as in the terminals), off the main thread. The
+   * Runs `claude <args>` through PowerShell (claudecli.js finds it off the PATH too), off the main thread. The
    * account's folder is also set on the command itself, as in its terminals: the profile runs after our environment and may
    * set its own, and a sign-out or a status must reach this account and no other. `done(code, text)`.
    */
@@ -331,7 +332,7 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
       const shellFile = WIN
         ? which('pwsh.exe') || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
         : process.env.SHELL || '/bin/zsh';
-      const cmd = accountPrefix(dir) + 'claude ' + args;
+      const cmd = accountPrefix(dir) + claudeCommand() + ' ' + args;
       child = cp.spawn(shellFile, WIN ? ['-NoLogo', '-NonInteractive', '-Command', cmd] : ['-ilc', cmd], { env: commandEnv(dir), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     } catch {
       return end(-1, '');
@@ -552,12 +553,15 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
       case 'state':
         return state();
       case 'add': {
+        // Checked before the account is made: without Claude Code there is no sign-in, and no account to leave behind.
+        if (!findClaude()) throw new Error(require('./i18n').t('claudeAccounts.err.noCli'));
         const a = create(body.label, validHue(body.hue) ? body.hue : null);
         if (!a) throw new Error(require('./i18n').t('claudeAccounts.err.needName'));
         startSignIn(a);
         return state();
       }
       case 'signIn': {
+        if (!findClaude()) throw new Error(require('./i18n').t('claudeAccounts.err.noCli'));
         const a = account(id);
         if (a && !a.isDefault) startSignIn(a);
         return state();

@@ -1682,6 +1682,21 @@ const STATUS_ORDER = { waiting: 0, idle: 1, busy: 2, ended: 3 };
 const REG_FILE = /^\d+\.json$/;
 const SID = /^[A-Za-z0-9-]{8,64}$/;
 
+// Only the user's chats: Claude Code also registers background jobs and daemons (`kind`), pre-started spare processes and
+// sessions hosted inside another session.
+const isChatEntry = (j) => (str(j.kind) ?? 'interactive') === 'interactive' && j.spare !== true && !str(j.hostSessionId);
+
+// Why no chat is live, from one poll's counts of the registry folders (pollRegistry): the page says it under "no live
+// Claude Code session". Null when a chat is live or nothing points anywhere.
+function liveHint(r) {
+  if (!r || r.live > 0) return null;
+  if (!r.folders) return 'noFolder';
+  if (!r.files) return 'noEntries';
+  if (r.otherLive > 0) return 'notInteractive';
+  if (r.dead > 0) return 'notRunning';
+  return null;
+}
+
 function report(e) {
   console.error('engine:', e && e.stack ? e.stack : e);
 }
@@ -3443,6 +3458,9 @@ class RadarEngine {
   pollRegistry() {
     const seen = new Set();
     const present = new Set();
+    // What the folders held, for liveHint: readable folders, registry files, other kinds with a live process, chats whose
+    // process has ended, live chats.
+    const stats = { folders: 0, files: 0, otherLive: 0, dead: 0, live: 0 };
     // Each real registry folder once: two accounts whose folders lead to one place (a link) are not read twice.
     const regs = new Set();
     const acc = this.accounts && this.accounts.multiple() ? this.accounts.dirs() : [{ id: '', dir: null }];
@@ -3455,8 +3473,9 @@ class RadarEngine {
       } catch {}
       if (regs.has(real.toLowerCase())) continue;
       regs.add(real.toLowerCase());
-      this.pollRegistryOf(id, registry, seen, present);
+      this.pollRegistryOf(id, registry, seen, present, stats);
     }
+    this.regStats = stats;
     for (const n of this.regCache.keys()) if (!present.has(n)) this.regCache.delete(n);
     const entries = new Set([...this.regCache.values()].map((c) => `${c.pid}:${c.procStart}`));
     for (const key of this.verified.keys()) if (!entries.has(key)) this.verified.delete(key);
@@ -3473,13 +3492,15 @@ class RadarEngine {
 
   // One account's registry folder: its files are known by the account too (the same pid can't be in two, but the cache is
   // kept apart all the same).
-  pollRegistryOf(account, registryDir, seen, present) {
+  pollRegistryOf(account, registryDir, seen, present, stats) {
     let names = [];
     try {
       names = fs.readdirSync(registryDir);
+      stats.folders++;
     } catch {}
     for (const fname of names) {
       if (!REG_FILE.test(fname)) continue;
+      stats.files++;
       const n = `${account}/${fname}`;
       present.add(n);
       const file = path.join(registryDir, fname);
@@ -3491,7 +3512,15 @@ class RadarEngine {
       }
       const cached = this.regCache.get(n);
       if (cached && cached.mtime === st.mtimeMs) {
-        if (!cached.chat || !this.running(cached.pid, cached.procStart)) continue;
+        if (!cached.chat) {
+          if (alive(cached.pid)) stats.otherLive++;
+          continue;
+        }
+        if (!this.running(cached.pid, cached.procStart)) {
+          // One still being matched to the process list isn't ended: no hint for that moment.
+          if (!this.checking.has(`${cached.pid}:${cached.procStart}`)) stats.dead++;
+          continue;
+        }
         seen.add(cached.sid);
         const S = this.sessions.get(cached.sid);
         const owner = S ? S.pid : null;
@@ -3500,6 +3529,7 @@ class RadarEngine {
             S.pending.clear();
             this.stateDirty = true;
           }
+          stats.live++;
           continue;
         }
         // The process that carried this chat is gone; this one holds the same conversation: read it again.
@@ -3516,9 +3546,7 @@ class RadarEngine {
       if (!isObj(j) || typeof j.sessionId !== 'string' || typeof j.pid !== 'number') continue;
       const sid = j.sessionId;
       const pid = Math.trunc(j.pid);
-      // Only the user's chats: Claude Code also registers background jobs and daemons (`kind`), pre-started spare
-      // processes and sessions hosted inside another session.
-      const chat = (str(j.kind) ?? 'interactive') === 'interactive' && j.spare !== true && !str(j.hostSessionId);
+      const chat = isChatEntry(j);
       // Same process, new session id: Claude moved this chat on (e.g. after compacting), not a new chat.
       if (cached && cached.pid === pid && cached.sid !== sid && chat) {
         const old = this.sessions.get(cached.sid);
@@ -3527,7 +3555,15 @@ class RadarEngine {
       // When this Claude's process started (a Windows FILETIME): see `verified`.
       const procStart = WIN && typeof j.procStart === 'string' && /^\d+$/.test(j.procStart) ? j.procStart : null;
       this.regCache.set(n, { mtime: st.mtimeMs, sid, pid, chat, procStart });
-      if (!chat || !this.running(pid, procStart)) continue;
+      if (!chat) {
+        if (alive(pid)) stats.otherLive++;
+        continue;
+      }
+      if (!this.running(pid, procStart)) {
+        if (!this.checking.has(`${pid}:${procStart}`)) stats.dead++;
+        continue;
+      }
+      stats.live++;
       seen.add(sid);
       const S = this.session(sid);
       // A second live process on this conversation that was updated earlier doesn't take the card over.
@@ -5193,7 +5229,7 @@ class RadarEngine {
     sessionsToday += this.otherChatsToday.size;
     agentsToday += this.otherAgentsToday.size;
     const totals = {
-      live: list.filter((s) => s.live).length, sessionsToday, agentsToday,
+      live: list.filter((s) => s.live).length, liveHint: liveHint(this.regStats), sessionsToday, agentsToday,
       runningAgents, cost: G.cost, saved: G.saved,
       tok: { in: G.tokIn, out: G.tokOut, cr: G.tokCr, cw: G.tokCw },
       tools: G.tools, errors: G.errors, web: G.web, prompts: G.prompts,
@@ -5352,4 +5388,4 @@ function createEngine(opts = {}) {
 }
 
 // redact and clip go to the local MCP server too: mcpshared.js's redactMore masks on top of redact, as Support.swift's does.
-module.exports = { createEngine, redact, clip, renamedAt };
+module.exports = { createEngine, redact, clip, renamedAt, isChatEntry, liveHint };

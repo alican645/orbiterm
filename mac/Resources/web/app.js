@@ -22,6 +22,8 @@ const CAT = {
   plan: { color: '#a99bc4', css: 'var(--lavender)', label: t('app.cat.plan'), station: t('app.station.plan') },
 };
 const CATS = Object.keys(CAT);
+// The engine's reason for "no live session" (totals.liveHint) to its line; no prototype, so no stray name matches.
+const QUIET_WHY = { __proto__: null, noFolder: 'app.call.quiet.why.noFolder', noEntries: 'app.call.quiet.why.noEntries', notInteractive: 'app.call.quiet.why.notInteractive', notRunning: 'app.call.quiet.why.notRunning' };
 const STATUS = {
   busy: { color: '#f88008', label: t('app.status.busy') },
   waiting: { color: '#ff2e63', label: t('app.status.waiting') },
@@ -2020,8 +2022,10 @@ function renderCall() {
   renderTitle();
   setText($('m-call'), nW ? t('app.call.blocked', { n: nW }) : need.length ? t('app.call.waiting', { n: need.length }) : t('app.call.none'));
   const box = $('call');
+  // Why no session shows, when the engine can tell (Windows): a fixed list, so an unknown value names no key.
+  const why = !STATE.totals.live && QUIET_WHY[STATE.totals.liveHint];
   if (!need.length)
-    return placeholder(box, STATE.totals.live ? `${esc(t('app.call.quiet.live'))}<small>${esc(t('app.call.quiet.hint'))}</small>` : esc(t('app.call.quiet.none')), 'quiet');
+    return placeholder(box, STATE.totals.live ? `${esc(t('app.call.quiet.live'))}<small>${esc(t('app.call.quiet.hint'))}</small>` : why ? `${esc(t('app.call.quiet.none'))}<small>${esc(t(why))}</small>` : esc(t('app.call.quiet.none')), 'quiet');
   keyed(
     box,
     need,
