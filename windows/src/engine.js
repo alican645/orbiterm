@@ -912,7 +912,8 @@ function agyLog(file, mtime, id) {
 // one rollout; otherwise two Codex terminals in the same folder both follow whichever rollout was written last.
 function codexLog(cwd, since, excluding = new Set()) {
   const root = path.join(process.env.CODEX_HOME || path.join(HOME, '.codex'), 'sessions');
-  const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+  // Codex writes the log's cwd with \\?\ before it on Windows; the process's own folder has none.
+  const same = (a, b) => path.resolve(plainPath(a)).toLowerCase() === path.resolve(plainPath(b)).toLowerCase();
   let found = null;
   for (let back = 0; back < 7; back++) {
     const d = new Date(Date.now() - back * 86_400_000);
@@ -5352,4 +5353,4 @@ function createEngine(opts = {}) {
 }
 
 // redact and clip go to the local MCP server too: mcpshared.js's redactMore masks on top of redact, as Support.swift's does.
-module.exports = { createEngine, redact, clip, renamedAt };
+module.exports = { createEngine, redact, clip, renamedAt, codexLog };
