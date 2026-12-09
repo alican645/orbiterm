@@ -5635,7 +5635,7 @@ ipcMain.handle('atl:post', async (e, name, body) => {
       // it never switches one, and no token passes it.
       case 'claudeAccounts':
         if (e.sender !== pageOf(dashView)) throw new Error('not this page');
-        return accounts.handle(body);
+        return await accounts.handle(body);
       // A note's own window and the feed's corner window: each only its own page (a note window never gets `notes` or
       // `cloud`: the dashboard writes the notes).
       case 'noteWindow':

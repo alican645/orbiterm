@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { openHost } = require('./sessionhost');
-const { claudeCommand } = require('./claudecli');
+const { commandFor, lastFound } = require('./claudecli');
 
 let pty = null;
 // Not when its files aren't the release's own (main.js, the guard): they would load into the app's process. The
@@ -218,8 +218,8 @@ function createTerminals({ onData, onExit, host, extraPath }) {
     spawn({ id, cwd, claudeArgs, cols = 100, rows = 30, title, account }) {
       const dir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
       const isClaude = !!claudeArgs && !['agy', 'codex', 'cursor-agent'].includes(claudeArgs[0]);
-      // A sign-in must find Claude even when the app's PATH doesn't have it; chats keep the name the user's shell resolves.
-      const program = isClaude && claudeArgs[0] === 'auth' ? claudeCommand() : 'claude';
+      // A sign-in uses the path its account settings just found, PATH or not; chats keep the name the user's shell resolves.
+      const program = isClaude && claudeArgs[0] === 'auth' ? commandFor(lastFound()) : 'claude';
       const cmdParts = claudeArgs ? (isClaude ? [program, ...claudeArgs] : claudeArgs) : null;
       // `account`: { id, dir } of another Claude account (dir null: the default one).
       const accountDir = account && account.dir ? account.dir : null;

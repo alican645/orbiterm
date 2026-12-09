@@ -11,7 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 const cp = require('child_process');
 const { which, childEnvironment, accountPrefix } = require('./terminals');
-const { findClaude, claudeCommand } = require('./claudecli');
+const { findClaudeAsync, lastFound, commandFor } = require('./claudecli');
 
 const WIN = process.platform === 'win32';
 const HOME = os.homedir();
@@ -319,6 +319,11 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
    * set its own, and a sign-out or a status must reach this account and no other. `done(code, text)`.
    */
   function runClaude(args, dir, done, timeout = 25_000) {
+    // The path the sign-in found, or looked for now (off the main thread) when there is none yet.
+    const known = lastFound();
+    (known ? Promise.resolve(known) : findClaudeAsync().catch(() => null)).then((p) => runWith(commandFor(p), args, dir, done, timeout));
+  }
+  function runWith(program, args, dir, done, timeout) {
     let finished = false;
     const end = (code, text) => {
       if (finished) return;
@@ -332,7 +337,7 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
       const shellFile = WIN
         ? which('pwsh.exe') || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
         : process.env.SHELL || '/bin/zsh';
-      const cmd = accountPrefix(dir) + claudeCommand() + ' ' + args;
+      const cmd = accountPrefix(dir) + program + ' ' + args;
       child = cp.spawn(shellFile, WIN ? ['-NoLogo', '-NonInteractive', '-Command', cmd] : ['-ilc', cmd], { env: commandEnv(dir), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     } catch {
       return end(-1, '');
@@ -547,21 +552,22 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
   }
   const state = () => ({ ...webJSON(), signingIn: [...signingIn.keys()] });
 
-  function handle(body) {
+  async function handle(body) {
     const id = typeof body.id === 'string' ? body.id : '';
     switch (body.type) {
       case 'state':
         return state();
       case 'add': {
-        // Checked before the account is made: without Claude Code there is no sign-in, and no account to leave behind.
-        if (!findClaude()) throw new Error(require('./i18n').t('claudeAccounts.err.noCli'));
+        // Looked for again before the account is made (it may have been installed since): without Claude Code there is no
+        // sign-in, and no account to leave behind.
+        if (!(await findClaudeAsync())) throw new Error(require('./i18n').t('claudeAccounts.err.noCli'));
         const a = create(body.label, validHue(body.hue) ? body.hue : null);
         if (!a) throw new Error(require('./i18n').t('claudeAccounts.err.needName'));
         startSignIn(a);
         return state();
       }
       case 'signIn': {
-        if (!findClaude()) throw new Error(require('./i18n').t('claudeAccounts.err.noCli'));
+        if (!(await findClaudeAsync())) throw new Error(require('./i18n').t('claudeAccounts.err.noCli'));
         const a = account(id);
         if (a && !a.isDefault) startSignIn(a);
         return state();
