@@ -38,32 +38,44 @@ function shellFor() {
 /**
  * Windows' search for a program on PATH, in Node rather than where.exe: where.exe writes in the console's code page, and
  * a folder named with Ö, ı or ’ came back changed (a path that doesn't exist). `env` and `statSync` are the process's,
- * or a test's. Only fully qualified folders, never the current one: a claude.exe or codex.cmd left in the app's own
- * folder isn't taken for the real one. A name with an extension PATHEXT lists is looked for as it is; one without, with
- * each of PATHEXT's in turn (npm's extensionless shell script beside its .cmd can't run on Windows).
+ * or a test's. Only folders on a drive, never the current one: a claude.exe or codex.cmd left in the app's own folder
+ * isn't taken for the real one. A name with an extension PATHEXT lists is looked for as it is; one without, with each of
+ * PATHEXT's in turn, written in small letters as the files usually are (savers.js compares its own rtk.exe with it).
  */
 function scanPath(name, { env = process.env, statSync = fs.statSync } = {}) {
-  if (typeof name !== 'string' || !name || /[\\/]/.test(name)) return null;
+  if (typeof name !== 'string' || !name || /[\\/:\0]/.test(name)) return null;
   // Windows' variable names are any case (Path, PATH); the first that has a value.
-  const get = (key) => env[Object.keys(env).find((k) => k.toUpperCase() === key.toUpperCase() && env[k]) || ''] || '';
+  const get = (key) => {
+    const k = env && typeof env === 'object' ? Object.keys(env).find((k) => k.toUpperCase() === key.toUpperCase() && typeof env[k] === 'string' && env[k]) : undefined;
+    return k === undefined ? '' : env[k];
+  };
   const seen = new Set();
   const once = (key) => !seen.has(key) && !!seen.add(key);
-  let exts = get('PATHEXT').split(';').map((e) => e.trim()).filter((e) => e.length > 1 && e[0] === '.' && once(e.toUpperCase()));
+  let exts = get('PATHEXT').split(';').map((e) => e.trim()).filter((e) => /^\.[^.\\/\s;]+$/.test(e) && once(e.toUpperCase()));
   if (!exts.length) exts = ['.COM', '.EXE', '.BAT', '.CMD'];
   const ext = path.win32.extname(name).toUpperCase();
-  const names = exts.some((e) => e.toUpperCase() === ext) ? [name] : [...(ext ? [name] : []), ...exts.map((e) => name + e)];
+  const names = exts.some((e) => e.toUpperCase() === ext) ? [name] : [...(ext.length > 1 ? [name] : []), ...exts.map((e) => name + e.toLowerCase())];
   seen.clear();
-  // Split at the semicolons outside double quotes ("C:\a;b\bin" is one folder), then the quotes go, as cmd.exe has it.
-  for (const part of get('PATH').match(/(?:[^;"]|"[^"]*"?)+/g) || []) {
-    const dir = part.replace(/"/g, '').replace(/%([^%]+)%/g, (m, v) => get(v) || m).trim();
-    // X:\…, \\host\share…, \\?\X:\… or \\?\UNC\host\share…; not \bin, C:bin or an unexpanded %VAR%.
-    const full = /^[a-z]:[\\/]/i.test(dir) || /^\\\\\?\\(?:[a-z]:\\|UNC\\[^\\]+\\[^\\]+)/i.test(dir) || /^[\\/]{2}(?![?.][\\/])[^\\/]+[\\/][^\\/]+/.test(dir);
-    if (!full || !once(dir.replace(/[\\/]+$/, '').toLowerCase())) continue;
+  // %VAR% expanded first, as Windows builds the environment; then split at the semicolons outside double quotes
+  // ("C:\a;b\bin" is one folder), and the quotes go, as cmd.exe has it.
+  const value = get('PATH').replace(/%([^%]+)%/g, (m, v) => get(v) || m);
+  for (const part of value.match(/(?:[^;"]|"[^"]*"?)+/g) || []) {
+    const raw = part.replace(/"/g, '').trim();
+    // X:\… or \\?\X:\… only: not \bin, C:bin or an unexpanded %VAR%, and no network folder (\\host\share, \\?\UNC\…): one
+    // that's offline holds a synchronous stat for tens of seconds on the app's main thread, and Windows sends it the
+    // user's credentials.
+    if (!/^(?:[a-z]:[\\/]|\\\\\?\\[a-z]:\\)/i.test(raw)) continue;
+    const dir = raw.replace(/\//g, '\\').replace(/\\+$/, '');
+    if (!once(dir.toLowerCase())) continue;
+    // The folder first, once: a mapped drive that's offline costs one wait, not one per extension.
+    try {
+      if (!statSync(`${dir}\\`).isDirectory()) continue;
+    } catch {
+      continue;
+    }
     for (const n of names) {
-      const file = /[\\/]$/.test(dir) ? dir + n : `${dir}\\${n}`;
-      // Unbounded: a folder on an unreachable share holds this stat as long as Windows waits (where.exe was cut at 3 s).
       try {
-        if (statSync(file).isFile()) return file;
+        if (statSync(`${dir}\\${n}`).isFile()) return `${dir}\\${n}`;
       } catch {}
     }
   }
