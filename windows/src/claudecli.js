@@ -1,21 +1,73 @@
 'use strict';
 // Where Claude Code's command-line program is. The app may have started with a PATH that doesn't have it yet (the native
 // installer adds ~/.local/bin for new shells, npm's folder may be missing), so the places the installers use are tried
-// too, as mcp.js and notesai.js do. Looked for off the main thread (where.exe can take seconds), once per sign-in.
+// too, as mcp.js and notesai.js do. Looked for off the main thread, once per sign-in.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
 
-/** A program on PATH, or null: terminals.js's `which` without blocking. */
-function whichAsync(name) {
-  const win = process.platform === 'win32';
-  // where.exe looks in its current folder before PATH: run from System32, a claude.exe left in the app's folder isn't taken.
-  const cwd = win ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') : undefined;
-  return new Promise((resolve) => {
-    execFile(win ? 'where.exe' : 'which', [name], { cwd, encoding: 'utf8', windowsHide: true, timeout: 3000 }, (err, out) =>
-      resolve(err ? null : String(out).split(/\r?\n/).map((s) => s.trim()).find(Boolean) || null));
-  });
+// A Windows folder written out in full: on a drive (C:\…, C:/…), on a share (\\host\share…), or either behind \\?\.
+// Anything else (\bin, \\host, bin) would depend on the current drive or folder.
+const fullWin = (d) =>
+  /^[A-Za-z]:[\\/]/.test(d) || /^\\\\(?!\?\\)[^\\/]+\\[^\\/]+/.test(d) || /^\\\\\?\\(?:[A-Za-z]:\\|UNC\\[^\\/]+\\[^\\/]+)/i.test(d);
+
+/**
+ * A program on PATH, or null: terminals.js's `which` without blocking. PATH is read here rather than from where.exe, whose
+ * output comes in the console's code page and loses a folder name's non-ASCII letters (C:\Users\Örnek\…). Only PATH's
+ * own fully written folders are searched, never the current one, so a claude.exe left in the app's folder isn't taken.
+ * On Windows a name without an extension is tried with PATHEXT's. A look takes 3 s at most (an offline share can hang
+ * stat): then it's null, as where.exe's timeout was. `opts` (env, platform, stat, timeout) stand in for the system in tests.
+ */
+async function whichAsync(name, opts = {}) {
+  if (typeof name !== 'string' || !name || /[\\/]/.test(name)) return null;
+  const win = (opts.platform || process.platform) === 'win32';
+  const env = opts.env || process.env;
+  const stat = opts.stat || fs.promises.stat;
+  const P = win ? path.win32 : path.posix;
+  // Windows' variables don't mind case (PATH, Path): the first such name with a value.
+  const get = (k) => {
+    if (!win) return env[k];
+    const key = Object.keys(env).find((x) => x.toUpperCase() === k.toUpperCase() && env[x]);
+    return key === undefined ? undefined : env[key];
+  };
+  const raw = String(get('PATH') || '');
+  // Windows: a ; inside double quotes is part of the folder, and the quotes go ("C:\a;b\bin", "C:\Program Files"\PowerShell\7);
+  // %VAR% is filled in from the environment, an unknown one left as it is.
+  const entries = win
+    ? (raw.match(/(?:"[^"]*"?|[^;"])+/g) || []).map((d) => d.replace(/"/g, '').replace(/%([^%]+)%/g, (m, k) => get(k) || m))
+    : raw.split(P.delimiter);
+  const dirs = [];
+  const had = new Set();
+  for (const d of entries) {
+    if (!d || !(win ? fullWin(d) : P.isAbsolute(d))) continue;
+    const key = (win ? d.toLowerCase() : d).replace(/[\\/]+$/, '');
+    if (!had.has(key)) (had.add(key), dirs.push(d));
+  }
+  let exts = [''];
+  if (win && !P.extname(name)) {
+    const seen = new Set();
+    exts = String(get('PATHEXT') || '')
+      .split(';')
+      .map((e) => e.trim())
+      .filter((e) => e.length > 1 && e.startsWith('.') && !seen.has(e.toUpperCase()) && seen.add(e.toUpperCase()));
+    if (!exts.length) exts = ['.COM', '.EXE', '.BAT', '.CMD'];
+  }
+  const scan = async () => {
+    for (const dir of dirs) {
+      for (const ext of exts) {
+        const file = P.join(dir, name + ext);
+        if (await stat(file).then((s) => s.isFile(), () => false)) return file;
+      }
+    }
+    return null;
+  };
+  let timer;
+  const late = new Promise((resolve) => (timer = setTimeout(() => resolve(null), opts.timeout ?? 3000)));
+  try {
+    return await Promise.race([scan(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const existsAsync = (p) => fs.promises.stat(p).then((s) => s.isFile(), () => false);

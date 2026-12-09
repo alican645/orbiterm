@@ -1,10 +1,13 @@
 'use strict';
 // claudecli.js finds Claude Code where its installers put it when the PATH doesn't have it, and engine.js says why no
-// session is live. The system is a stand-in: no where.exe, no files.
+// session is live. The system is mostly a stand-in; the PATH scan also runs on a temporary folder tree on disk.
 //   node tests/claudecli.selfcheck.js
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const Module = require('module');
-const { findClaudeAsync, lastFound, commandFor, quoteFor, existsAsync } = require('../src/claudecli');
+const { findClaudeAsync, lastFound, commandFor, quoteFor, existsAsync, whichAsync } = require('../src/claudecli');
 const { isChatEntry, liveHint } = require('../src/engine');
 
 // Checks run one after another (the lookup's remembered path is shared).
@@ -15,7 +18,7 @@ const HOME = 'C:\\Users\\u';
 const APPDATA = 'C:\\Users\\u\\AppData\\Roaming';
 const OWN = 'C:\\Users\\u\\.local\\bin\\claude.exe';
 const NPM = 'C:\\Users\\u\\AppData\\Roaming\\npm\\claude.cmd';
-// `onPath`: name -> path where.exe answers; `files`: paths that exist. `asked` counts the where.exe runs.
+// `onPath`: name -> path the PATH scan answers; `files`: paths that exist. `asked` counts the scans.
 const win = (onPath = {}, files = []) => {
   const deps = {
     platform: 'win32', home: HOME, appData: APPDATA, asked: 0,
@@ -120,6 +123,123 @@ check('a folder is not the program', async () => {
   assert.strictEqual(await existsAsync(__dirname), false);
 });
 
+// The PATH scan on this computer's own disk: folder names with non-ASCII letters and quotes come back byte for byte.
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'claudecli-'));
+const named = ['Örnek Kullanıcı', 'Şükrü Ğıöç Test', 'O\'Brien\u2019s dir'].map((who, i) => {
+  const dir = path.join(tmp, who, i === 2 ? 'bin with space' : 'bin');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'claude.exe'), '');
+  return dir;
+});
+const onDisk = (...dirs) => ({ env: { PATH: dirs.join(path.delimiter), PATHEXT: '.EXE' } });
+check('PATH scan: non-ASCII and quoted folder names come back as they are', async () => {
+  for (const dir of named) {
+    const got = await whichAsync('claude.exe', onDisk(dir));
+    assert.strictEqual(got, path.join(dir, 'claude.exe'));
+    assert.strictEqual(await existsAsync(got), true);
+  }
+});
+check('PATH scan: the first folder on PATH wins', async () =>
+  assert.strictEqual(await whichAsync('claude.exe', onDisk(path.join(tmp, 'none'), named[1], named[0])), path.join(named[1], 'claude.exe')));
+check('PATH scan: those paths read back as themselves in PowerShell', () => {
+  for (const dir of named) {
+    const p = path.win32.join('C:\\Users', path.basename(path.dirname(dir)), path.basename(dir), 'claude.exe');
+    assert.strictEqual(unquotePS(commandFor(p, 'win32')), p);
+  }
+});
+
+check('findClaudeAsync with the real PATH scan finds claude on disk', async () => {
+  const bin = path.join(tmp, 'Örnek Kullanıcı', 'cli');
+  fs.mkdirSync(bin, { recursive: true });
+  // The host's own rules: claude.exe found on Windows, plain claude elsewhere (no fallback folders under `tmp`).
+  const prog = process.platform === 'win32' ? 'claude.exe' : 'claude';
+  fs.writeFileSync(path.join(bin, prog), '');
+  const env = { PATH: [path.join(tmp, 'none'), bin].join(path.delimiter) };
+  const got = await findClaudeAsync({ home: path.join(tmp, 'no-home'), appData: path.join(tmp, 'no-appdata'), which: (n) => whichAsync(n, { env }) });
+  assert.strictEqual(got, path.join(bin, prog));
+});
+
+// Windows, simulated: `files` and `dirs` are what stat finds (Windows' names don't mind case).
+const winScan = (env, files, dirs = []) => ({
+  platform: 'win32', env,
+  stat: async (p) => {
+    const has = (list) => list.some((x) => x.toLowerCase() === p.toLowerCase());
+    if (has(files)) return { isFile: () => true };
+    if (has(dirs)) return { isFile: () => false };
+    throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+  },
+});
+check('Windows PATH scan: a name without extension takes PATHEXT\'s, in order', async () => {
+  const o = winScan({ PATH: 'C:\\a;C:\\b', PATHEXT: '.COM;.EXE;.CMD' }, ['C:\\a\\claude.CMD', 'C:\\a\\claude.EXE', 'C:\\b\\claude.COM']);
+  assert.strictEqual(await whichAsync('claude', o), 'C:\\a\\claude.EXE');
+});
+check('Windows PATH scan: no PATHEXT, the default list', async () =>
+  assert.strictEqual(await whichAsync('claude', winScan({ PATH: 'C:\\a' }, ['C:\\a\\claude.CMD'])), 'C:\\a\\claude.CMD'));
+check('Windows PATH scan: a name with an extension is taken as given', async () => {
+  assert.strictEqual(await whichAsync('claude.exe', winScan({ PATH: 'C:\\a' }, ['C:\\a\\claude.exe.EXE'])), null);
+  assert.strictEqual(await whichAsync('pwsh.exe', winScan({ PATH: 'C:\\a' }, ['C:\\a\\pwsh.exe'])), 'C:\\a\\pwsh.exe');
+});
+check('Windows PATH scan: quoted and empty entries, a folder named claude.exe', async () => {
+  const o = winScan({ PATH: ';;"C:\\Program Files\\X";;C:\\Y;' }, ['C:\\Y\\claude.exe'], ['C:\\Program Files\\X\\claude.exe']);
+  assert.strictEqual(await whichAsync('claude.exe', o), 'C:\\Y\\claude.exe');
+  const q = winScan({ PATH: '"C:\\Program Files\\X"' }, ['C:\\Program Files\\X\\claude.exe']);
+  assert.strictEqual(await whichAsync('claude.exe', q), 'C:\\Program Files\\X\\claude.exe');
+});
+check('Windows PATH scan: Path as well as PATH; a relative entry is not searched', async () => {
+  assert.strictEqual(await whichAsync('claude.exe', winScan({ Path: 'C:\\a' }, ['C:\\a\\claude.exe'])), 'C:\\a\\claude.exe');
+  assert.strictEqual(await whichAsync('claude.exe', winScan({ PATH: '.;bin' }, ['.\\claude.exe', 'bin\\claude.exe'])), null);
+});
+check('Windows PATH scan: a non-ASCII folder comes back as it is', async () => {
+  const f = 'C:\\Users\\Şükrü Ğıöç Test\\.local\\bin\\claude.exe';
+  assert.strictEqual(await whichAsync('claude.exe', winScan({ Path: 'C:\\Users\\Şükrü Ğıöç Test\\.local\\bin' }, [f])), f);
+});
+check('Windows PATH scan: only fully written folders', async () => {
+  const all = ['\\bin', '/usr/bin', '\\\\', '\\\\host', 'C:bin'].map((d) => d + '\\claude.exe');
+  const bad = winScan({ PATH: '\\bin;/usr/bin;\\\\;\\\\host;C:bin' }, all);
+  assert.strictEqual(await whichAsync('claude.exe', bad), null);
+  for (const d of ['C:\\a', 'C:/a', '\\\\host\\share\\bin', '\\\\?\\C:\\a', '\\\\?\\UNC\\host\\share']) {
+    const f = path.win32.join(d, 'claude.exe');
+    assert.strictEqual(await whichAsync('claude.exe', winScan({ PATH: d }, [f])), f, d);
+  }
+});
+check('Windows PATH scan: %VAR% is filled in, any case; an unknown one is not searched', async () => {
+  const env = { PATH: '%nope%\\bin;%LocalAppData%\\x', LOCALAPPDATA: 'C:\\L' };
+  assert.strictEqual(await whichAsync('claude.exe', winScan(env, ['%nope%\\bin\\claude.exe', 'C:\\L\\x\\claude.exe'])), 'C:\\L\\x\\claude.exe');
+});
+check('Windows PATH scan: ; inside quotes, quotes in the middle', async () => {
+  assert.strictEqual(await whichAsync('claude.exe', winScan({ PATH: '"C:\\a;b\\bin"' }, ['C:\\a;b\\bin\\claude.exe'])), 'C:\\a;b\\bin\\claude.exe');
+  const f = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe';
+  assert.strictEqual(await whichAsync('pwsh.exe', winScan({ PATH: 'C:\\x;"C:\\Program Files"\\PowerShell\\7' }, [f])), f);
+});
+check('POSIX PATH scan: quotes are part of the name', async () => {
+  const o = { platform: 'linux', env: { PATH: '"/q"' }, stat: async (p) => ({ isFile: () => p === '/q/claude' }) };
+  assert.strictEqual(await whichAsync('claude', o), null);
+});
+check('Windows PATHEXT: trimmed, dotted only, once each; nothing valid is the default list', async () => {
+  const tried = [];
+  const o = { platform: 'win32', env: { PATH: 'C:\\a', PATHEXT: ' .cmd ; exe;;.CMD;.;.Exe' }, stat: async (p) => (tried.push(p), Promise.reject(new Error('no'))) };
+  await whichAsync('claude', o);
+  assert.deepStrictEqual(tried, ['C:\\a\\claude.cmd', 'C:\\a\\claude.Exe']);
+  assert.strictEqual(await whichAsync('claude', winScan({ PATH: 'C:\\a', PATHEXT: 'x;;.' }, ['C:\\a\\claude.BAT'])), 'C:\\a\\claude.BAT');
+});
+check('Windows PATH scan: a folder listed twice is looked in once', async () => {
+  const tried = [];
+  const o = { platform: 'win32', env: { PATH: 'C:\\A;c:\\a\\;C:\\b' }, stat: async (p) => (tried.push(p), Promise.reject(new Error('no'))) };
+  await whichAsync('claude.exe', o);
+  assert.deepStrictEqual(tried, ['C:\\A\\claude.exe', 'C:\\b\\claude.exe']);
+});
+check('PATH scan: no name, or a name with a folder in it, is null', async () => {
+  const o = winScan({ PATH: 'C:\\a' }, ['C:\\a\\claude.exe', 'C:\\a\\x\\claude.exe']);
+  for (const n of [null, undefined, '', 42, 'x\\claude.exe', 'x/claude.exe']) assert.strictEqual(await whichAsync(n, o), null);
+});
+check('PATH scan: a folder that never answers ends the look in time', async () => {
+  const o = { platform: 'win32', env: { PATH: '\\\\offline\\share;C:\\a' }, timeout: 200,
+    stat: (p) => (p.startsWith('\\\\offline') ? new Promise(() => {}) : Promise.resolve({ isFile: () => true })) };
+  const at = Date.now();
+  assert.strictEqual(await whichAsync('claude.exe', o), null);
+  assert.ok(Date.now() - at < 1000);
+});
+
 check('isChatEntry: no kind is a chat', () => assert.strictEqual(isChatEntry({}), true));
 check('isChatEntry: kind interactive is a chat', () => assert.strictEqual(isChatEntry({ kind: 'interactive' }), true));
 check('isChatEntry: another kind is not', () => assert.strictEqual(isChatEntry({ kind: 'sdk-ts' }), false));
@@ -139,14 +259,18 @@ check('liveHint: entries that say nothing', () => assert.strictEqual(liveHint(r(
 
 (async () => {
   let failed = 0;
-  for (const [what, f] of checks) {
-    try {
-      await f();
-      console.log(`ok   ${what}`);
-    } catch (e) {
-      failed++;
-      console.log(`FAIL ${what}: ${e.message}`);
+  try {
+    for (const [what, f] of checks) {
+      try {
+        await f();
+        console.log(`ok   ${what}`);
+      } catch (e) {
+        failed++;
+        console.log(`FAIL ${what}: ${e.message}`);
+      }
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
   console.log(failed ? `${failed} failed` : 'all ok');
   process.exit(failed ? 1 : 0);

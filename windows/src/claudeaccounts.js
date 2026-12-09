@@ -324,7 +324,7 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
     const program = known ? existsAsync(known).then((ok) => (ok ? known : findClaudeAsync())) : findClaudeAsync();
     Promise.all([program.catch(() => null), shellFile()]).then(([p, shell]) => runWith(commandFor(p), shell, args, dir, done, timeout));
   }
-  // The shell runClaude uses, looked for once (where.exe off the main thread): PowerShell 7, else Windows PowerShell.
+  // The shell runClaude uses, looked for once on PATH (off the main thread): PowerShell 7, else Windows PowerShell.
   let shellLook = null;
   const shellFile = () =>
     shellLook ||
