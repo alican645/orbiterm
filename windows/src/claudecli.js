@@ -18,13 +18,21 @@ function whichAsync(name) {
   });
 }
 
-const existsAsync = (p) => fs.promises.access(p).then(() => true, () => false);
+const existsAsync = (p) => fs.promises.stat(p).then((s) => s.isFile(), () => false);
 
 // What the last look found (null: nothing), for the sign-in's terminal and its status checks.
 let found = null;
 
+// The look under way, if any: calls made meanwhile share it, so an older, slower look can't overwrite a newer one.
+let looking = null;
+
 /** The full path of `claude`, or null, looked for now and remembered. `deps` stand in for the system in tests. */
-async function findClaudeAsync(deps = {}) {
+function findClaudeAsync(deps) {
+  if (deps) return look(deps);
+  if (!looking) looking = look({}).finally(() => (looking = null));
+  return looking;
+}
+async function look(deps) {
   const which = deps.which || whichAsync;
   const exists = deps.exists || existsAsync;
   const platform = deps.platform || process.platform;
@@ -43,10 +51,13 @@ const lastFound = () => found;
 /** `claude` as the first word of a shell command: PowerShell's call operator on a quoted path on Windows, the quoted path
  *  elsewhere, or the bare name when there is no path (the shell's PATH may still have it). */
 function commandFor(p, platform = process.platform) {
-  if (!p) return 'claude';
-  // PowerShell takes the typographic single quotes for ' too: each is doubled to stay inside the string.
-  if (platform === 'win32') return `& '${p.replace(/['\u2018\u2019\u201A\u201B]/g, '$&$&')}'`;
-  return `'${p.replace(/'/g, `'\\''`)}'`;
+  if (typeof p !== 'string' || !p.trim()) return 'claude';
+  return platform === 'win32' ? `& ${quoteFor(p, platform)}` : quoteFor(p, platform);
 }
 
-module.exports = { findClaudeAsync, lastFound, commandFor };
+/** A shell-safe word for `platform`: PowerShell's single quotes on Windows, POSIX ones elsewhere (terminals.js's `quote`).
+ *  PowerShell ends a single-quoted string at the typographic single quotes too: each of them is doubled, as ' is. */
+const quoteFor = (s, platform) =>
+  platform === 'win32' ? `'${String(s).replace(/['\u2018\u2019\u201A\u201B]/g, '$&$&')}'` : `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+module.exports = { findClaudeAsync, lastFound, commandFor, quoteFor, whichAsync, existsAsync };

@@ -1687,9 +1687,10 @@ const SID = /^[A-Za-z0-9-]{8,64}$/;
 const isChatEntry = (j) => (str(j.kind) ?? 'interactive') === 'interactive' && j.spare !== true && !str(j.hostSessionId);
 
 // Why no chat is live, from one poll's counts of the registry folders (pollRegistry): the page says it under "no live
-// Claude Code session". Null when a chat is live or nothing points anywhere.
+// Claude Code session". Null when a chat is live, one is still being matched to the process list, or nothing points
+// anywhere.
 function liveHint(r) {
-  if (!r || r.live > 0) return null;
+  if (!r || r.live > 0 || r.pending > 0) return null;
   if (!r.folders) return 'noFolder';
   if (!r.files) return 'noEntries';
   if (r.otherLive > 0) return 'notInteractive';
@@ -3459,8 +3460,8 @@ class RadarEngine {
     const seen = new Set();
     const present = new Set();
     // What the folders held, for liveHint: readable folders, registry files, other kinds with a live process, chats whose
-    // process has ended, live chats.
-    const stats = { folders: 0, files: 0, otherLive: 0, dead: 0, live: 0 };
+    // process has ended, chats still being matched to the process list, live chats.
+    const stats = { folders: 0, files: 0, otherLive: 0, dead: 0, pending: 0, live: 0 };
     // Each real registry folder once: two accounts whose folders lead to one place (a link) are not read twice.
     const regs = new Set();
     const acc = this.accounts && this.accounts.multiple() ? this.accounts.dirs() : [{ id: '', dir: null }];
@@ -3518,7 +3519,8 @@ class RadarEngine {
         }
         if (!this.running(cached.pid, cached.procStart)) {
           // One still being matched to the process list isn't ended: no hint for that moment.
-          if (!this.checking.has(`${cached.pid}:${cached.procStart}`)) stats.dead++;
+          if (this.checking.has(`${cached.pid}:${cached.procStart}`)) stats.pending++;
+          else stats.dead++;
           continue;
         }
         seen.add(cached.sid);
@@ -3560,7 +3562,8 @@ class RadarEngine {
         continue;
       }
       if (!this.running(pid, procStart)) {
-        if (!this.checking.has(`${pid}:${procStart}`)) stats.dead++;
+        if (this.checking.has(`${pid}:${procStart}`)) stats.pending++;
+        else stats.dead++;
         continue;
       }
       stats.live++;

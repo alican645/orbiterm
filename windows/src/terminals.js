@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { openHost } = require('./sessionhost');
-const { commandFor, lastFound } = require('./claudecli');
+const { commandFor, lastFound, quoteFor } = require('./claudecli');
 
 let pty = null;
 // Not when its files aren't the release's own (main.js, the guard): they would load into the app's process. The
@@ -49,8 +49,8 @@ function which(name) {
   }
 }
 
-/** A shell-safe word: PowerShell's single quotes, or POSIX ones. */
-const quote = (s) => (WIN ? `'${String(s).replace(/'/g, "''")}'` : `'${String(s).replace(/'/g, `'\\''`)}'`);
+/** A shell-safe word: PowerShell's single quotes, or POSIX ones (claudecli.js's rule, shared with Claude's path). */
+const quote = (s) => quoteFor(s, process.platform);
 
 /** One command line from a program and its arguments, quoted so Windows programs split it back into the same words. */
 const commandLine = (file, args) =>

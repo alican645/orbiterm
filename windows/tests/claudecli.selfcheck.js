@@ -3,7 +3,8 @@
 // session is live. The system is a stand-in: no where.exe, no files.
 //   node tests/claudecli.selfcheck.js
 const assert = require('assert');
-const { findClaudeAsync, lastFound, commandFor } = require('../src/claudecli');
+const Module = require('module');
+const { findClaudeAsync, lastFound, commandFor, quoteFor, existsAsync } = require('../src/claudecli');
 const { isChatEntry, liveHint } = require('../src/engine');
 
 // Checks run one after another (the lookup's remembered path is shared).
@@ -88,8 +89,35 @@ check('Windows: every path reads back as itself', () => {
 });
 check('elsewhere: a POSIX-quoted path', () => assert.strictEqual(commandFor("/home/o'b/claude", 'linux'), `'/home/o'\\''b/claude'`));
 check('no path: the bare name', () => {
-  assert.strictEqual(commandFor(null, 'win32'), 'claude');
-  assert.strictEqual(commandFor(null, 'darwin'), 'claude');
+  for (const p of [null, undefined, '', '   ', 42, {}]) {
+    assert.strictEqual(commandFor(p, 'win32'), 'claude');
+    assert.strictEqual(commandFor(p, 'darwin'), 'claude');
+  }
+});
+check("an account's folder with \u2019 reads back as itself in PowerShell", () => {
+  const dir = 'C:\\Users\\O\u2019Brien\\.claude-accounts\\x';
+  assert.strictEqual(unquotePS(`& ${quoteFor(dir, 'win32')}`), dir);
+});
+check("terminals.js's quote and accountPrefix use the same rule", () => {
+  // node-pty isn't built for plain node: a stand-in, as quit.selfcheck.js has.
+  const realLoad = Module._load;
+  Module._load = function (request, ...rest) {
+    return request === 'node-pty' ? {} : realLoad.call(this, request, ...rest);
+  };
+  const { quote, accountPrefix } = require('../src/terminals');
+  Module._load = realLoad;
+  const dir = 'C:\\a\u2019b';
+  assert.strictEqual(quote(dir), quoteFor(dir, process.platform));
+  assert.ok(accountPrefix(dir).includes(quoteFor(dir, process.platform)));
+});
+check('calls without stand-ins share one look', () => {
+  const a = findClaudeAsync();
+  assert.strictEqual(findClaudeAsync(), a);
+  return a;
+});
+check('a folder is not the program', async () => {
+  assert.strictEqual(await existsAsync(__filename), true);
+  assert.strictEqual(await existsAsync(__dirname), false);
 });
 
 check('isChatEntry: no kind is a chat', () => assert.strictEqual(isChatEntry({}), true));
@@ -105,6 +133,8 @@ check('liveHint: an empty folder', () => assert.strictEqual(liveHint(r()), 'noEn
 check('liveHint: only other kinds running', () => assert.strictEqual(liveHint(r({ files: 2, otherLive: 1, dead: 1 })), 'notInteractive'));
 check('liveHint: chats whose process ended', () => assert.strictEqual(liveHint(r({ files: 1, dead: 1 })), 'notRunning'));
 check('liveHint: a live chat', () => assert.strictEqual(liveHint(r({ files: 3, live: 1, dead: 1, otherLive: 1 })), null));
+check('liveHint: a chat still being matched says nothing yet', () =>
+  assert.strictEqual(liveHint(r({ files: 3, pending: 1, dead: 1, otherLive: 1 })), null));
 check('liveHint: entries that say nothing', () => assert.strictEqual(liveHint(r({ files: 1 })), null));
 
 (async () => {
