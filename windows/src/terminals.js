@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { openHost } = require('./sessionhost');
+const { commandFor, lastFound, quoteFor } = require('./claudecli');
 
 let pty = null;
 // Not when its files aren't the release's own (main.js, the guard): they would load into the app's process. The
@@ -48,8 +49,8 @@ function which(name) {
   }
 }
 
-/** A shell-safe word: PowerShell's single quotes, or POSIX ones. */
-const quote = (s) => (WIN ? `'${String(s).replace(/'/g, "''")}'` : `'${String(s).replace(/'/g, `'\\''`)}'`);
+/** A shell-safe word: PowerShell's single quotes, or POSIX ones (claudecli.js's rule, shared with Claude's path). */
+const quote = (s) => quoteFor(s, process.platform);
 
 /** One command line from a program and its arguments, quoted so Windows programs split it back into the same words. */
 const commandLine = (file, args) =>
@@ -217,7 +218,9 @@ function createTerminals({ onData, onExit, host, extraPath }) {
     spawn({ id, cwd, claudeArgs, cols = 100, rows = 30, title, account }) {
       const dir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
       const isClaude = !!claudeArgs && !['agy', 'codex', 'cursor-agent'].includes(claudeArgs[0]);
-      const cmdParts = claudeArgs ? (isClaude ? ['claude', ...claudeArgs] : claudeArgs) : null;
+      // A sign-in uses the path its account settings just found, PATH or not; chats keep the name the user's shell resolves.
+      const program = isClaude && claudeArgs[0] === 'auth' ? commandFor(lastFound()) : 'claude';
+      const cmdParts = claudeArgs ? (isClaude ? [program, ...claudeArgs] : claudeArgs) : null;
       // `account`: { id, dir } of another Claude account (dir null: the default one).
       const accountDir = account && account.dir ? account.dir : null;
       const args = cmdParts ? shell.run((isClaude ? accountPrefix(accountDir) : '') + cmdParts.map((a, i) => (i ? quote(a) : a)).join(' ')) : shell.args;

@@ -10,7 +10,8 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const cp = require('child_process');
-const { which, childEnvironment, accountPrefix } = require('./terminals');
+const { childEnvironment, accountPrefix } = require('./terminals');
+const { findClaudeAsync, lastFound, commandFor, whichAsync, existsAsync } = require('./claudecli');
 
 const WIN = process.platform === 'win32';
 const HOME = os.homedir();
@@ -313,11 +314,24 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
   };
 
   /**
-   * Runs `claude <args>` through PowerShell (where `claude` is on the PATH, as in the terminals), off the main thread. The
+   * Runs `claude <args>` through PowerShell (claudecli.js finds it off the PATH too), off the main thread. The
    * account's folder is also set on the command itself, as in its terminals: the profile runs after our environment and may
    * set its own, and a sign-out or a status must reach this account and no other. `done(code, text)`.
    */
   function runClaude(args, dir, done, timeout = 25_000) {
+    // The path the sign-in found while it's still there, or looked for now (off the main thread).
+    const known = lastFound();
+    const program = known ? existsAsync(known).then((ok) => (ok ? known : findClaudeAsync())) : findClaudeAsync();
+    Promise.all([program.catch(() => null), shellFile()]).then(([p, shell]) => runWith(commandFor(p), shell, args, dir, done, timeout));
+  }
+  // The shell runClaude uses, looked for once on PATH (off the main thread): PowerShell 7, else Windows PowerShell.
+  let shellLook = null;
+  const shellFile = () =>
+    shellLook ||
+    (shellLook = WIN
+      ? whichAsync('pwsh.exe').then((p) => p || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'))
+      : Promise.resolve(process.env.SHELL || '/bin/zsh'));
+  function runWith(program, shell, args, dir, done, timeout) {
     let finished = false;
     const end = (code, text) => {
       if (finished) return;
@@ -328,11 +342,8 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
     };
     let child;
     try {
-      const shellFile = WIN
-        ? which('pwsh.exe') || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-        : process.env.SHELL || '/bin/zsh';
-      const cmd = accountPrefix(dir) + 'claude ' + args;
-      child = cp.spawn(shellFile, WIN ? ['-NoLogo', '-NonInteractive', '-Command', cmd] : ['-ilc', cmd], { env: commandEnv(dir), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      const cmd = accountPrefix(dir) + program + ' ' + args;
+      child = cp.spawn(shell, WIN ? ['-NoLogo', '-NonInteractive', '-Command', cmd] : ['-ilc', cmd], { env: commandEnv(dir), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     } catch {
       return end(-1, '');
     }
@@ -546,18 +557,22 @@ function createClaudeAccounts({ dataDir, claudeDir, limitsFile, names, installSt
   }
   const state = () => ({ ...webJSON(), signingIn: [...signingIn.keys()] });
 
-  function handle(body) {
+  async function handle(body) {
     const id = typeof body.id === 'string' ? body.id : '';
     switch (body.type) {
       case 'state':
         return state();
       case 'add': {
+        // Looked for again before the account is made (it may have been installed since): without Claude Code there is no
+        // sign-in, and no account to leave behind.
+        if (!(await findClaudeAsync())) throw new Error(require('./i18n').t('claudeAccounts.err.noCli'));
         const a = create(body.label, validHue(body.hue) ? body.hue : null);
         if (!a) throw new Error(require('./i18n').t('claudeAccounts.err.needName'));
         startSignIn(a);
         return state();
       }
       case 'signIn': {
+        if (!(await findClaudeAsync())) throw new Error(require('./i18n').t('claudeAccounts.err.noCli'));
         const a = account(id);
         if (a && !a.isDefault) startSignIn(a);
         return state();

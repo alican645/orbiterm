@@ -20,6 +20,7 @@
   let renaming = null;
   let menuFor = null;
   let watch = null;
+  let busy = false; // an add or a sign-in asked for and not answered yet: a second click doesn't ask again
 
   const claudePools = () => (typeof limitsByAI === 'function' ? limitsByAI() : []).filter((a) => a.tool === 'Claude Code');
   const left = (w) => (typeof limitLeft === 'function' ? limitLeft(w) : null);
@@ -244,30 +245,48 @@
     } else {
       body += `<button type="button" class="hk-row st-row ac-add ac-open"><span class="st-l"><b>+ ${E(t(multi ? 'accounts.add.btn.many' : 'accounts.add.btn.one'))}</b><small>${E(t('accounts.add.btn.sub'))}</small></span></button>`;
     }
-    return `<section class="st-group st-accts"><h3 class="st-h">${E(t('accounts.group.title'))}</h3><div class="st-box">${body}</div>` +
+    // An add or a sign-in that failed after the form closed (or without it): under the box, which keeps its padding.
+    const err = !formOpen && formError ? `<p class="ac-err" role="alert">${E(formError)}</p>` : '';
+    return `<section class="st-group st-accts"><h3 class="st-h">${E(t('accounts.group.title'))}</h3><div class="st-box">${body}</div>${err}` +
       `<p class="st-note">${E(t('accounts.group.note'))}</p></section>`;
   }
 
   function bind(el) {
     const q = (s) => el.querySelector(s);
+    // Whether it went through. The answer can come after a repaint (the sign-in poll, Cancel): paint finds the group again.
     const act = async (msg) => {
+      let ok = true;
       try {
         ACC = await call(msg);
         formError = '';
       } catch (e) {
         formError = (e && e.message) || t('accounts.err.generic');
+        ok = false;
       }
       paint(el);
+      return ok;
     };
-    el.querySelectorAll('.ac-open').forEach((b) => (b.onclick = () => ((formOpen = true), paint(el), el.querySelector('.ac-name')?.focus())));
+    // An add or a sign-in: one at a time. On success the page asks for the sign-in's progress; on an error the focus goes
+    // back to the button that asked (`back`), and nothing repaints over the message.
+    const ask = async (msg, back) => {
+      if (busy) return;
+      busy = true;
+      try {
+        if (await act(msg)) poll();
+        else document.querySelector(`.mn-settings .st-accts ${back}`)?.focus();
+      } finally {
+        busy = false;
+      }
+    };
+    el.querySelectorAll('.ac-open').forEach((b) => (b.onclick = () => ((formOpen = true), (formError = ''), paint(el), document.querySelector('.mn-settings .ac-name')?.focus())));
     q('.ac-no') && (q('.ac-no').onclick = () => ((formOpen = false), (formError = ''), paint(el)));
     q('.ac-go') && (q('.ac-go').onclick = async () => {
       const label = q('.ac-name').value.trim();
       const hue = q('.sw i.on')?.dataset.h;
       if (!label) return ((formError = t('accounts.err.noName')), paint(el), el.querySelector('.ac-name')?.focus());
+      if (busy) return;
       formOpen = false;
-      await act({ type: 'add', label, hue });
-      poll(el);
+      await ask({ type: 'add', label, hue }, '.ac-open');
     });
     q('.ac-name') && (q('.ac-name').onkeydown = (e) => {
       // A block body: an on* handler that returns false cancels the key, and that would be every letter.
@@ -286,7 +305,7 @@
       };
     });
     el.querySelectorAll('.ac-cancel').forEach((b) => (b.onclick = () => act({ type: 'cancelSignIn', id: b.dataset.id })));
-    el.querySelectorAll('.ac-again').forEach((b) => (b.onclick = async () => (await act({ type: 'signIn', id: b.dataset.id }), poll(el))));
+    el.querySelectorAll('.ac-again').forEach((b) => (b.onclick = () => ask({ type: 'signIn', id: b.dataset.id }, `.ac-again[data-id="${CSS.escape(b.dataset.id)}"]`)));
     el.querySelectorAll('.ac-more').forEach((b) => (b.onclick = (e) => (e.stopPropagation(), moreMenu(el, b))));
     if (q('.ac-rn')) {
       q('.ac-rn').focus();
@@ -355,6 +374,8 @@
   }
 
   function paint(el) {
+    if (!el.isConnected) el = mount();
+    if (!el) return;
     el.outerHTML = groupHTML();
     const fresh = document.querySelector('.mn-settings .st-accts');
     if (fresh) bind(fresh);
@@ -376,6 +397,7 @@
   async function mountSettings(root) {
     const slot = (root || document).querySelector('.ca-mount, .st-accts');
     if (!slot || !H) return;
+    formError = ''; // an earlier visit's error doesn't come back
     await load();
     if (pendingAdd) {
       formOpen = true;
