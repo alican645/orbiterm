@@ -36,13 +36,58 @@ function shellFor() {
   return { file, args: ['-NoLogo'], run: (cmd) => ['-NoLogo', '-NoExit', '-Command', cmd] };
 }
 
+/**
+ * Windows' search for a program on PATH, in Node rather than where.exe: where.exe writes in the console's code page, and
+ * a folder named with Ö, ı or ’ came back changed (a path that doesn't exist). `env` and `statSync` are the process's,
+ * or a test's. Only folders on a drive, never the current one: a claude.exe or codex.cmd left in the app's own folder
+ * isn't taken for the real one. A name with an extension PATHEXT lists is looked for as it is; one without, with each of
+ * PATHEXT's in turn, written in small letters as the files usually are (savers.js compares its own rtk.exe with it).
+ */
+function scanPath(name, { env = process.env, statSync = fs.statSync } = {}) {
+  if (typeof name !== 'string' || !name || /[\\/:\0]/.test(name)) return null;
+  // Windows' variable names are any case (Path, PATH); the first that has a value.
+  const get = (key) => {
+    const k = env && typeof env === 'object' ? Object.keys(env).find((k) => k.toUpperCase() === key.toUpperCase() && typeof env[k] === 'string' && env[k]) : undefined;
+    return k === undefined ? '' : env[k];
+  };
+  const seen = new Set();
+  const once = (key) => !seen.has(key) && !!seen.add(key);
+  let exts = get('PATHEXT').split(';').map((e) => e.trim()).filter((e) => /^\.[^.\\/\s;]+$/.test(e) && once(e.toUpperCase()));
+  if (!exts.length) exts = ['.COM', '.EXE', '.BAT', '.CMD'];
+  const ext = path.win32.extname(name).toUpperCase();
+  const names = exts.some((e) => e.toUpperCase() === ext) ? [name] : [...(ext.length > 1 ? [name] : []), ...exts.map((e) => name + e.toLowerCase())];
+  seen.clear();
+  // %VAR% expanded first, as Windows builds the environment; then split at the semicolons outside double quotes
+  // ("C:\a;b\bin" is one folder), and the quotes go, as cmd.exe has it.
+  const value = get('PATH').replace(/%([^%]+)%/g, (m, v) => get(v) || m);
+  for (const part of value.match(/(?:[^;"]|"[^"]*"?)+/g) || []) {
+    const raw = part.replace(/"/g, '').trim();
+    // X:\… or \\?\X:\… only: not \bin, C:bin or an unexpanded %VAR%, and no network folder (\\host\share, \\?\UNC\…): one
+    // that's offline holds a synchronous stat for tens of seconds on the app's main thread, and Windows sends it the
+    // user's credentials.
+    if (!/^(?:[a-z]:[\\/]|\\\\\?\\[a-z]:\\)/i.test(raw)) continue;
+    const dir = raw.replace(/\//g, '\\').replace(/\\+$/, '');
+    if (!once(dir.toLowerCase())) continue;
+    // The folder first, once: a mapped drive that's offline costs one wait, not one per extension.
+    try {
+      if (!statSync(`${dir}\\`).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    for (const n of names) {
+      try {
+        if (statSync(`${dir}\\${n}`).isFile()) return `${dir}\\${n}`;
+      } catch {}
+    }
+  }
+  return null;
+}
+
 /** A program on PATH (with Windows' extensions), or null. */
 function which(name) {
   try {
-    // where.exe looks in its current folder before PATH: run from System32, a claude.exe or codex.cmd left in the app's
-    // own folder isn't taken for the real one.
-    const cwd = WIN ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32') : undefined;
-    const out = execFileSync(WIN ? 'where.exe' : 'which', [name], { cwd, encoding: 'utf8', windowsHide: true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
+    if (WIN) return scanPath(name);
+    const out = execFileSync('which', [name], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
     return out.split(/\r?\n/).map((s) => s.trim()).find(Boolean) || null;
   } catch {
     return null;
@@ -395,4 +440,4 @@ function createTerminals({ onData, onExit, host, extraPath }) {
 }
 
 // childEnvironment too: notesai.js runs the AI tools' own `mcp add` with it.
-module.exports = { createTerminals, which, childEnvironment, quote, accountPrefix };
+module.exports = { createTerminals, which, scanPath, childEnvironment, quote, accountPrefix };
