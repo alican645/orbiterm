@@ -893,6 +893,7 @@ window.Messages = (() => {
     const r = Xp.rank(c.level);
     const up = (s) => String(s).toLocaleUpperCase(I18N.locale);
     const word = t(c.rankUp ? 'messages.takeover.rankUp' : 'messages.takeover.levelUp');
+    const letters = [...word];
     const article = /^[AEIOU]/.test(r.name) ? 'AN' : 'A';
     const subHTML = c.rankUp ? I18N.html('messages.takeover.now', { article, rank: up(r.name) }) : I18N.html('messages.takeover.level', { level: c.level });
     const sub = subHTML.replace(/<[^>]+>/g, '');
@@ -924,7 +925,7 @@ window.Messages = (() => {
       `<div class="tk-veil"></div><div class="tk-noise"></div><canvas class="tk-confetti"></canvas><div class="tk-bars">${bars}</div>` +
       '<pre class="tk-log"></pre><div class="tk-center">' +
       (c.rankUp ? Xp.headband(c.level, 'tk-band') : '') +
-      '<div class="tk-title" data-text=""><span></span></div>' +
+      `<div class="tk-title" data-text="" style="--n:${Math.max(1, letters.length)}"><span></span></div>` +
       `<div class="tk-sub">${subHTML}</div>` +
       `<div class="tk-lv">${esc(lv)}</div></div><div class="tk-hint">${esc(t('messages.takeover.hint'))}</div><div class="tk-scan"></div>`;
     document.body.appendChild(el);
@@ -953,8 +954,8 @@ window.Messages = (() => {
     const t0 = performance.now() + 380;
     const decrypt = () => {
       const p = Math.max(0, Math.min(1, (performance.now() - t0) / 560));
-      const fixed = Math.floor(p * word.length);
-      const text = [...word].map((ch, i) => (i < fixed || ch === ' ' ? ch : GLYPHS[(Math.random() * GLYPHS.length) | 0])).join('');
+      const fixed = Math.floor(p * letters.length);
+      const text = letters.map((ch, i) => (i < fixed || ch === ' ' ? ch : GLYPHS[(Math.random() * GLYPHS.length) | 0])).join('');
       span.textContent = text;
       title.dataset.text = text;
       if (p < 1) return at(40, decrypt);

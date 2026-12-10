@@ -403,22 +403,23 @@
 .tk.glitch .tk-bars, #takeover.out .tk-bars { opacity: 1; }
 .tk-bars i { position: absolute; left: var(--l); top: var(--t); width: var(--w); height: var(--h); background: var(--c); opacity: 0.55; mix-blend-mode: screen; animation: tk-bar 0.16s steps(3) infinite alternate; }
 .tk-scan { position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.3) 0 1px, transparent 1px 3px); pointer-events: none; }
-.tk-log { position: absolute; left: 3vw; top: 4vh; margin: 0; color: rgb(var(--rc)); font: 700 clamp(11px, 1vw, 16px)/1.65 var(--font); letter-spacing: 0.06em; text-shadow: 0 0 8px rgba(var(--rc), 0.7); white-space: pre; }
+.tk-log { position: absolute; left: 3vw; top: 4vh; margin: 0; color: rgb(var(--rc)); font: 700 clamp(11px, 1vw, 16px)/1.65 var(--font); letter-spacing: 0.06em; text-shadow: 0 0 8px rgba(var(--rc), 0.7); right: 3vw; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tk-log .warn { color: var(--red); text-shadow: 0 0 10px rgba(var(--red-rgb), 0.85); }
 .tk-log i { display: inline-block; width: 0.6em; height: 1.05em; margin-left: 0.2em; vertical-align: -0.18em; background: currentColor; animation: tk-caret 0.5s steps(1) infinite; }
 .tk-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .tk.glitch .tk-center { animation: tk-shift 0.24s steps(4) infinite; }
 .tk-band { width: min(24vw, 340px); margin-bottom: 2.5vh; opacity: 0; }
 .tk-band.on { animation: tk-band 0.7s cubic-bezier(0.2, 1.4, 0.45, 1) both; }
-.tk-title { position: relative; color: #fff; font-size: min(15vw, 24vh); font-weight: 800; line-height: 1; letter-spacing: 0.04em; white-space: nowrap; text-shadow: 0 0 0.1em rgba(var(--rc), 0.95), 0 0 0.45em rgba(var(--rc), 0.55); }
+/* --n: the title's letters (messages.js). A long one (SEVİYE ATLADIN) gets smaller so its one line fits the screen. */
+.tk-title { position: relative; color: #fff; font-size: min(15vw, 24vh, calc(120vw / var(--n, 8))); font-weight: 800; line-height: 1; letter-spacing: 0.04em; white-space: nowrap; text-shadow: 0 0 0.1em rgba(var(--rc), 0.95), 0 0 0.45em rgba(var(--rc), 0.55); }
 .tk-title::before, .tk-title::after { content: attr(data-text); position: absolute; left: 0; top: 0; text-shadow: none; mix-blend-mode: screen; }
 .tk-title::before { color: rgba(var(--amber-rgb), 0.85); transform: translateX(-0.035em); clip-path: inset(0 0 52% 0); animation: tk-slice-a 0.7s steps(5) infinite; }
 .tk-title::after { color: rgba(var(--red-rgb), 0.85); transform: translateX(0.035em); clip-path: inset(50% 0 0 0); animation: tk-slice-b 0.55s steps(4) infinite; }
 .tk-title.on { animation: tk-land 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.3) both; }
 .tk-title.on::before, .tk-title.on::after { opacity: 0.55; }
-.tk-sub { margin-top: 2vh; font-size: min(3vw, 4.4vh); font-weight: 800; letter-spacing: 0.3em; opacity: 0; text-shadow: 0 0 14px rgba(var(--rc), 0.7), 0 2px 6px #000; }
+.tk-sub { max-width: 92vw; text-align: center; margin-top: 2vh; font-size: min(3vw, 4.4vh); font-weight: 800; letter-spacing: 0.3em; opacity: 0; text-shadow: 0 0 14px rgba(var(--rc), 0.7), 0 2px 6px #000; }
 .tk-sub b { color: rgb(var(--rc)); }
-.tk-lv { margin-top: 1.2vh; color: rgba(var(--rc), 0.9); font-size: min(1.4vw, 2.2vh); font-weight: 700; letter-spacing: 0.5em; opacity: 0; text-shadow: 0 1px 4px #000; }
+.tk-lv { max-width: 92vw; text-align: center; margin-top: 1.2vh; color: rgba(var(--rc), 0.9); font-size: min(1.4vw, 2.2vh); font-weight: 700; letter-spacing: 0.5em; opacity: 0; text-shadow: 0 1px 4px #000; }
 .tk-sub.on, .tk-lv.on { animation: tk-up 0.4s ease-out both; }
 /* once the lock is over: any key or click ends it */
 .tk-hint { position: absolute; left: 0; right: 0; bottom: 7vh; color: rgba(var(--rc), 0.85); font-size: clamp(11px, 0.95vw, 15px); font-weight: 700; letter-spacing: 0.4em; text-align: center; text-transform: uppercase; opacity: 0; transition: opacity 0.4s; }
