@@ -627,6 +627,8 @@ final class PaneTitleBar: NSView, NSTextFieldDelegate {
     var onFavorite: ((String) -> Void)?
     /// Copy this pane's AI last reply / open the env view of this pane's folder.
     var onCopy: (() -> Void)?
+    /// Speed-read this pane's AI last reply.
+    var onRead: (() -> Void)?
     var onEnv: (() -> Void)?
     /// The env view holds unsaved changes of this pane's folder.
     var envUnsaved = false {
@@ -647,6 +649,7 @@ final class PaneTitleBar: NSView, NSTextFieldDelegate {
     private let disc = NSImageView()
     private let star = NSButton()
     private let copyBtn = NSButton()
+    private let readBtn = NSButton()
     private let envBtn = NSButton()
     private var editor: NSTextField?
     private var pressedAt: NSPoint?
@@ -694,12 +697,18 @@ final class PaneTitleBar: NSView, NSTextFieldDelegate {
         copyBtn.toolTip = copyHelp
         copyBtn.setAccessibilityLabel(copyHelp)
         copyBtn.isHidden = true
+        readBtn.isBordered = false
+        readBtn.refusesFirstResponder = true
+        readBtn.focusRingType = .none
+        readBtn.target = self
+        readBtn.action = #selector(readTapped)
+        readBtn.isHidden = true
         envBtn.isBordered = false
         envBtn.refusesFirstResponder = true
         envBtn.focusRingType = .none
         envBtn.target = self
         envBtn.action = #selector(envTapped)
-        for v in [dot, disc, label, meter, ctxText, counts, copyBtn, envBtn, star, close] as [NSView] { addSubview(v) }
+        for v in [dot, disc, label, meter, ctxText, counts, copyBtn, readBtn, envBtn, star, close] as [NSView] { addSubview(v) }
         paint()
     }
 
@@ -718,6 +727,14 @@ final class PaneTitleBar: NSView, NSTextFieldDelegate {
     }
 
     @objc private func copyTapped() { onCopy?() }
+    @objc private func readTapped() { onRead?() }
+
+    private func paintRead() {
+        readBtn.attributedTitle = NSAttributedString(string: L("tabs.readButton"), attributes: [
+            .font: Theme.mono(10, .semibold), .foregroundColor: ThemeStore.shared.color("--accent-soft")])
+        readBtn.toolTip = L("tabs.speedRead")
+        readBtn.isHidden = stats == nil
+    }
     @objc private func envTapped() { onEnv?() }
 
     private func paintEnv() {
@@ -769,6 +786,7 @@ final class PaneTitleBar: NSView, NSTextFieldDelegate {
         paintEnv()
         copyBtn.contentTintColor = t.color("--accent-soft")
         copyBtn.isHidden = stats == nil
+        paintRead()
         label.textColor = t.color(focused ? "--accent-soft" : "--dim")
         label.font = Theme.mono(10.5, focused ? .semibold : .regular)
         close.contentTintColor = t.color(focused ? "--accent-soft" : "--dim")
@@ -808,7 +826,10 @@ final class PaneTitleBar: NSView, NSTextFieldDelegate {
         let envW: CGFloat = envUnsaved ? 30 : 26
         envBtn.frame = NSRect(x: w - 20 - (hasStar ? 18 : 0) - envW, y: (h - 18) / 2, width: envW, height: 18)
         copyBtn.frame = NSRect(x: envBtn.frame.minX - 18, y: (h - 18) / 2, width: 18, height: 18)
-        var right = (copyBtn.isHidden ? envBtn.frame.minX : copyBtn.frame.minX) - 4
+        readBtn.sizeToFit()
+        let readW = readBtn.frame.width
+        readBtn.frame = NSRect(x: copyBtn.frame.minX - readW - 2, y: (h - 18) / 2, width: readW, height: 18)
+        var right = (copyBtn.isHidden ? envBtn.frame.minX : readBtn.frame.minX) - 4
         let minName: CGFloat = 70
         var showMeter = false, showCounts = false
         if stats != nil {

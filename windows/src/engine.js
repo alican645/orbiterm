@@ -912,9 +912,11 @@ function agyLog(file, mtime, id) {
 // folder's (not a log's).
 const plainPath = (p) => String(p || '').replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '');
 
-// The newest unclaimed Codex log of the last week begun in `cwd` and written since `since` (ms). One live process owns
-// one rollout; otherwise two Codex terminals in the same folder both follow whichever rollout was written last.
-function codexLog(cwd, since, excluding = new Set()) {
+// The newest unclaimed Codex log of the last week begun in `cwd` and written since `since` (ms), and `saved`: the logs of the
+// folder's saved conversations (Codex's history, scanCodexHistory), which `codex resume` of an older one writes on in its
+// log of that day (the Mac's RadarEngine.codexLog(…, saved:)). One live process owns one rollout; otherwise two Codex
+// terminals in the same folder both follow whichever rollout was written last.
+function codexLog(cwd, since, excluding = new Set(), saved = []) {
   const root = path.join(process.env.CODEX_HOME || path.join(HOME, '.codex'), 'sessions');
   // Codex writes the log's cwd with \\?\ before it on Windows; the process's own folder has none. An empty one is no
   // folder (path.resolve would make it this app's own).
@@ -923,6 +925,7 @@ function codexLog(cwd, since, excluding = new Set()) {
     return !!x && !!y && path.resolve(x).toLowerCase() === path.resolve(y).toLowerCase();
   };
   let found = null;
+  const files = [];
   for (let back = 0; back < 7; back++) {
     const d = new Date(Date.now() - back * 86_400_000);
     const dir = path.join(root, String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0'));
@@ -932,30 +935,31 @@ function codexLog(cwd, since, excluding = new Set()) {
     } catch {
       continue;
     }
-    for (const name of names) {
-      if (!name.endsWith('.jsonl')) continue;
-      const file = path.join(dir, name);
-      if (excluding.has(file)) continue;
-      let st;
-      try {
-        st = fs.statSync(file);
-      } catch {
-        continue;
-      }
-      if (st.mtimeMs < since - 5000) continue;
-      try {
-        const fd = fs.openSync(file, 'r');
-        const head = Buffer.alloc(Math.min(st.size, 64 << 10));
-        fs.readSync(fd, head, 0, head.length, 0);
-        fs.closeSync(fd);
-        const meta = JSON.parse(head.toString('utf8').split('\n')[0]);
-        if (meta && meta.payload && meta.payload.cwd && same(meta.payload.cwd, cwd)) {
-          const created = parseISO(meta.timestamp) || st.mtimeMs;
-          const score = Math.abs(created - since);
-          if (!found || score < found.score || (score === found.score && st.mtimeMs > found.mtime)) found = { file, score, mtime: st.mtimeMs };
-        }
-      } catch {}
+    for (const name of names) if (name.endsWith('.jsonl')) files.push(path.join(dir, name));
+  }
+  const listed = new Set(files);
+  for (const file of saved) if (typeof file === 'string' && file && !listed.has(file)) files.push(file);
+  for (const file of files) {
+    if (excluding.has(file)) continue;
+    let st;
+    try {
+      st = fs.statSync(file);
+    } catch {
+      continue;
     }
+    if (st.mtimeMs < since - 5000) continue;
+    try {
+      const fd = fs.openSync(file, 'r');
+      const head = Buffer.alloc(Math.min(st.size, 64 << 10));
+      fs.readSync(fd, head, 0, head.length, 0);
+      fs.closeSync(fd);
+      const meta = JSON.parse(head.toString('utf8').split('\n')[0]);
+      if (meta && meta.payload && meta.payload.cwd && same(meta.payload.cwd, cwd)) {
+        const created = parseISO(meta.timestamp) || st.mtimeMs;
+        const score = Math.abs(created - since);
+        if (!found || score < found.score || (score === found.score && st.mtimeMs > found.mtime)) found = { file, score, mtime: st.mtimeMs };
+      }
+    } catch {}
   }
   return found ? found.file : null;
 }
@@ -4079,7 +4083,20 @@ class RadarEngine {
       const summaryOpen = /_(RUNNING|BUSY|CANCELING)$/.test(row.status || '');
       const stepsActive = !!(steps && steps.active);
       let open = summaryOpen || stepsActive || !!O.transcriptOpen || !!(O.runningBgTasks && O.runningBgTasks.size);
-      const turn = this.agyTurns.get(O.id);
+      let turn = this.agyTurns.get(O.id);
+      // Antigravity 1.5.26 logs nothing when a turn ends (no doRefreshQuota): the turn its log began is over once its
+      // summary went back to IDLE after the message was sent, and the transcript has that message and nothing open after
+      // it. An IDLE written before the send (its CLI ignores that one too) or a transcript without the message yet ends
+      // nothing. A turn it woke up for by itself (`[Sonar]`, a background task done) has no message of the user's: there
+      // the transcript's SYSTEM_MESSAGE the wake-up brings stands for it.
+      const began = turn && turn.wake ? O.wakeAt : O.turnStart;
+      if (turn && turn.working === true && /_IDLE$/.test(row.status || '') && !open && (began || 0) >= turn.since - 2000) {
+        const idleAt = parseISO(row.last_modified_time);
+        if (idleAt > turn.since) {
+          turn = { working: false, since: idleAt, conversation: turn.conversation };
+          this.agyTurns.set(O.id, turn);
+        }
+      }
       if (turn && turn.working === true) open = true;
       else if (turn && turn.working === false && Date.now() - turn.since >= 700) {
         // Its CLI is back at its prompt (a declined tool's ERROR or a background step's RUNNING in the transcript say
@@ -4236,7 +4253,7 @@ class RadarEngine {
       if ((m = /Sending user message to conversation ([^\s(]+)/.exec(line))) {
         turn = { working: true, since: at, conversation: m[1] };
       } else if (line.includes('[Sonar] Resolved active tags') && turn.working !== true) {
-        turn = { working: true, since: at, conversation: turn.conversation };
+        turn = { working: true, since: at, conversation: turn.conversation, wake: true };
       } else if ((m = /Surfacing tool confirmation: "([^"]*)"(?:.*? at step (\d+))?/.exec(line))) {
         c.pending = { step: m[2] != null ? Number(m[2]) : -1, tool: m[1], since: at };
       } else if ((m = /Surfacing ask_question at step (\d+)/.exec(line))) {
@@ -4274,6 +4291,7 @@ class RadarEngine {
       O.plan = null;
       O.transcriptOpen = false;
       O.userStepIdx = 0;
+      O.wakeAt = 0;
       O.runningBgTasks = new Set();
     }
     O.runningBgTasks = O.runningBgTasks || new Set();
@@ -4309,6 +4327,8 @@ class RadarEngine {
           const m = /task-\d+/.exec(j.content);
           if (m) O.runningBgTasks.delete(m[0]);
           O.transcriptOpen = true;
+          // What a turn it wakes up for by itself begins with (readAntigravity).
+          O.wakeAt = ts;
         } else {
           if (step === 'RUNNING' && typeof j.content === 'string') {
             const m = /task-\d+/.exec(j.content);
@@ -4415,7 +4435,10 @@ class RadarEngine {
     if (!O.log && now - (O.logChecked || 0) > 30_000) {
       O.logChecked = now;
       const claimed = new Set([...this.others.values()].filter((x) => x !== O && x.endedAt === 0 && x.log).map((x) => x.log));
-      const found = codexLog(cwd, started, claimed);
+      // A saved conversation resumed here keeps writing its old log, which may sit in a day older than a week.
+      const folder = path.resolve(plainPath(cwd)).toLowerCase();
+      const saved = [...this.history.values()].filter((h) => h.tool === 'codex' && h.cwd && path.resolve(h.cwd).toLowerCase() === folder).map((h) => h.path);
+      const found = codexLog(cwd, started, claimed, saved);
       if (found) {
         O.log = found;
         O.logOffset = 0;

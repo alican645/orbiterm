@@ -991,6 +991,19 @@ final class CloudBridge: NSObject, WKScriptMessageHandlerWithReply {
                 let font = main.terminalFont
                 replyHandler(["size": Double(font.size), "chosen": font.chosen, "family": TerminalFont.picked,
                               "current": TerminalFont.current, "usual": TerminalFont.usual, "iterm": ITermLook.current?.fontName != nil], nil)
+            // The speed reader's pace (SpeedReader.swift), for Settings sync: none while never set here, so the default
+            // isn't pushed as a change; a value from another computer goes to an open reader too.
+            case "readerWpm":
+                let d = UserDefaults.standard
+                if let n = body["wpm"] as? NSNumber {
+                    let v = n.intValue
+                    guard (25...2000).contains(v) else { return replyHandler(["ok": false], nil) }
+                    d.set(v, forKey: SpeedReaderModel.wpmKey)
+                    NotificationCenter.default.post(name: SpeedReaderModel.wpmChanged, object: nil)
+                    return replyHandler(["ok": true], nil)
+                }
+                let v = d.integer(forKey: SpeedReaderModel.wpmKey)
+                replyHandler(v == 0 ? [:] : ["wpm": v], nil)
             // The Mac's monospaced fonts, for Settings' list.
             case "terminalFonts":
                 replyHandler(["families": TerminalFont.families], nil)

@@ -92,7 +92,7 @@ final class RadarEngine {
     /// step it asks about, the tool, since when), and its turn as the log tells it (working, or idle since when) with the
     /// conversation it sent the user's message to.
     private var agyConfirms: [String: (log: String, offset: UInt64, pending: (step: Int, tool: String, since: Double)?)] = [:]
-    private var agyTurns: [String: (working: Bool?, since: Double, conversation: String?)] = [:]
+    private var agyTurns: [String: (working: Bool?, since: Double, conversation: String?, wake: Bool)] = [:]
     /// Spend by day and project past today (the spend panel's history); read on the engine's queue only.
     private lazy var ledger = Ledger()
 
@@ -1577,7 +1577,10 @@ final class RadarEngine {
         if O.log == nil, now - O.logChecked > 30_000 {
             O.logChecked = now
             let claimed = Set(others.values.compactMap { $0 !== O && $0.endedAt == 0 ? $0.log : nil })
-            if let path = Self.codexLog(cwd: cwd, since: since, excluding: claimed) {
+            // A saved conversation resumed here keeps writing its old log, which may sit in a day older than a week.
+            let folder = URL(fileURLWithPath: cwd).standardizedFileURL.path
+            let saved = history.values.filter { $0.tool == "codex" && $0.cwd == folder }.map(\.path)
+            if let path = Self.codexLog(cwd: cwd, since: since, excluding: claimed, saved: saved) {
                 O.log = path
                 O.logOffset = 0
             }
@@ -2079,7 +2082,7 @@ final class RadarEngine {
         let sharedFolder = others.values.contains { $0 !== O && $0.tool == "Antigravity" && $0.endedAt == 0 && Self.realFolder($0.cwd) == here }
         var stickyId = (sharedFolder && O.turnOpen == true && O.convId != nil && !claimed.contains(O.convId!)) ? O.convId : nil
         if let logged = agyTurns[O.id]?.conversation, !claimed.contains(logged) { stickyId = logged }
-        guard let (id, title, status) = Self.agyConversation(db, pid: O.pid, cwd: cwd, root: root, since: O.firstTs - 2000, excluding: claimed, stickyId: stickyId) else {
+        guard let (id, title, status, modified) = Self.agyConversation(db, pid: O.pid, cwd: cwd, root: root, since: O.firstTs - 2000, excluding: claimed, stickyId: stickyId) else {
             // Nothing sent from this folder yet: the user's turn (its screen redrawing is no work, as its CPU said).
             if O.turnOpen != false || O.convId != nil {
                 O.turnOpen = false
@@ -2099,6 +2102,16 @@ final class RadarEngine {
         let summaryOpen = status.hasSuffix("_RUNNING") || status.hasSuffix("_BUSY") || status.hasSuffix("_CANCELING")
         let stepsActive = steps?.active == true
         var open = summaryOpen || stepsActive || O.transcriptOpen || !O.runningBgTasks.isEmpty
+        // Antigravity 1.5.26 logs nothing when a turn ends (no doRefreshQuota): the turn its log began is over once its
+        // summary went back to IDLE after the message was sent, and the transcript has that message and nothing open after
+        // it. An IDLE written before the send (its CLI ignores that one too) or a transcript without the message yet ends
+        // nothing. A turn it woke up for by itself (`[Sonar]`, a background task done) has no message of the user's: there
+        // the transcript's SYSTEM_MESSAGE the wake-up brings stands for it. As on Windows (engine.js readAntigravity).
+        if let logged = agyTurns[O.id], logged.working == true, status.hasSuffix("_IDLE"), !open,
+           (logged.wake ? O.wakeAt : O.turnStart) >= logged.since - 2000 {
+            let idleAt = parseISO(modified)
+            if idleAt > logged.since { agyTurns[O.id] = (false, idleAt, logged.conversation, false) }
+        }
         if let logged = agyTurns[O.id], let working = logged.working {
             if working {
                 open = true
@@ -2151,7 +2164,7 @@ final class RadarEngine {
     /// resolved: the CLI may write the one it was started in, the process has the real one. One nothing has touched since
     /// `since` (the CLI's start) is an earlier run's: a CLI starts a new conversation, so it has sent nothing yet — unless
     /// it was started with `--conversation <id>` or `-c` / `--continue`.
-    private static func agyConversation(_ db: OpaquePointer, pid: Int32, cwd: String, root: String, since: Double, excluding claimed: Set<String> = [], stickyId: String? = nil) -> (id: String, title: String, status: String)? {
+    private static func agyConversation(_ db: OpaquePointer, pid: Int32, cwd: String, root: String, since: Double, excluding claimed: Set<String> = [], stickyId: String? = nil) -> (id: String, title: String, status: String, modified: String)? {
         let here = realFolder(cwd), cols = "conversation_id, title, status, workspace_uris, last_modified_time"
         let args = Proc.arguments(pid) ?? []
         var explicitId: String? = stickyId
@@ -2166,9 +2179,9 @@ final class RadarEngine {
             }
         }
         if let cid = explicitId, !cid.isEmpty, !claimed.contains(cid) {
-            var row: (id: String, title: String, status: String)?
+            var row: (id: String, title: String, status: String, modified: String)?
             agyRows(db, "SELECT \(cols) FROM conversation_summaries WHERE conversation_id = ?", [cid]) { col in
-                row = (col(0), col(1), col(2))
+                row = (col(0), col(1), col(2), col(4))
                 return false
             }
             if let row { return row }
@@ -2194,15 +2207,15 @@ final class RadarEngine {
                 lastIds.insert(id)
             }
         }
-        var best: (row: (id: String, title: String, status: String), running: Bool, t: Double)?
+        var best: (row: (id: String, title: String, status: String, modified: String), running: Bool, t: Double)?
         var seenIds = Set<String>()
         let consider = { (cid: String, title: String, status: String, iso: String) in
             guard seenIds.insert(cid).inserted, let t = touched(cid, iso) else { return }
             let run = status.hasSuffix("_RUNNING") || status.hasSuffix("_BUSY") || status.hasSuffix("_CANCELING")
             if let b = best {
-                if run != b.running ? run : t > b.t { best = ((cid, title, status), run, t) }
+                if run != b.running ? run : t > b.t { best = ((cid, title, status, iso), run, t) }
             } else {
-                best = ((cid, title, status), run, t)
+                best = ((cid, title, status, iso), run, t)
             }
         }
         // Older CLIs' lists have no app_data_dir.
@@ -2248,7 +2261,8 @@ final class RadarEngine {
     /// What an Antigravity CLI's own log says, as it writes it the moment it happens: its turn (`Sending user message to
     /// conversation <id>` starts one, as a background task's wake-up `[Sonar] Resolved active tags` does; the first
     /// `doRefreshQuota:` after it, not a forced one, ends it, as `Cancelling …` does: true of every turn end across 13 logs,
-    /// a declined tool's too, and never mid-turn), and the confirmation or question it shows (`Surfacing tool
+    /// a declined tool's too, and never mid-turn; 1.5.26 no longer writes it, readAntigravity ends its turns from the
+    /// summary and the transcript), and the confirmation or question it shows (`Surfacing tool
     /// confirmation: "WriteFile" at step 4`, `Surfacing ask_question at step 7`) until the user answers. Its log is the one
     /// whose first line names its pid ("Starting language server process with pid 94106"), read from the start once.
     private func readAgyConfirmations(_ O: OtherAI, root: String) {
@@ -2266,7 +2280,7 @@ final class RadarEngine {
                 }
             }) else { return }
             agyConfirms[O.id] = (dir + "/" + name, 0, nil)
-            agyTurns[O.id] = (nil, 0, nil)
+            agyTurns[O.id] = (nil, 0, nil, false)
         }
         guard var c = agyConfirms[O.id], let st = fileStat(c.log), st.size > c.offset, let fh = FileHandle(forReadingAtPath: c.log) else { return }
         defer { try? fh.close() }
@@ -2275,15 +2289,15 @@ final class RadarEngine {
         let data = fh.readDataToEndOfFile()
         guard let lastBreak = data.lastIndex(of: 0x0A) else { return }
         c.offset = from + UInt64(lastBreak - data.startIndex + 1)
-        var turn = agyTurns[O.id] ?? (nil, 0, nil)
+        var turn = agyTurns[O.id] ?? (nil, 0, nil, false)
         let was = c.pending.map { "\($0.step):\($0.tool)" }, wasTurn = turn.working
         for raw in data[data.startIndex...lastBreak].split(separator: 0x0A) {
             let line = String(decoding: raw, as: UTF8.self)
             let at = Self.glogTime(line) ?? nowMs()
             if let r = line.range(of: "Sending user message to conversation ") {
-                turn = (true, at, String(line[r.upperBound...].prefix { !$0.isWhitespace && $0 != "(" }))
+                turn = (true, at, String(line[r.upperBound...].prefix { !$0.isWhitespace && $0 != "(" }), false)
             } else if line.contains("[Sonar] Resolved active tags"), turn.working != true {
-                turn = (true, at, turn.conversation)
+                turn = (true, at, turn.conversation, true)
             } else if let r = line.range(of: "Surfacing tool confirmation: \"") {
                 let rest = line[r.upperBound...]
                 let tool = rest.prefix { $0 != "\"" }
@@ -2298,7 +2312,7 @@ final class RadarEngine {
                 c.pending = nil
             } else if turn.working == true, (line.contains("] doRefreshQuota:") && !line.contains("force=true") && !line.contains("not logged in"))
                         || line.contains("Cancelling in-progress response") || line.contains("] Cancelling conversation ") {
-                turn = (false, at, turn.conversation)
+                turn = (false, at, turn.conversation, false)
                 c.pending = nil
             }
         }
@@ -2374,6 +2388,7 @@ final class RadarEngine {
             O.plan = nil
             O.transcriptOpen = false
             O.userStepIdx = 0
+            O.wakeAt = 0
             O.runningBgTasks.removeAll()
         }
         guard let st = fileStat(path), st.size > O.logOffset, let fh = FileHandle(forReadingAtPath: path) else { return }
@@ -2415,6 +2430,8 @@ final class RadarEngine {
                 if kind == "SYSTEM_MESSAGE", let text = j["content"] as? String {
                     if let r = text.range(of: #"task-\d+"#, options: .regularExpression) { O.runningBgTasks.remove(String(text[r])) }
                     O.transcriptOpen = true
+                    // What a turn it wakes up for by itself begins with (readAgyConfirmations).
+                    O.wakeAt = ts
                 } else {
                     if step == "RUNNING", let text = j["content"] as? String,
                        let r = text.range(of: #"task-\d+"#, options: .regularExpression) {
@@ -2772,30 +2789,33 @@ final class RadarEngine {
 
     /// The newest unclaimed Codex log of the last week begun in `cwd` and written since `since` (seconds). A log belongs
     /// to one live process: without `excluding`, two Codex chats in the same folder both followed whichever wrote last.
-    private static func codexLog(cwd: String, since: Double, excluding: Set<String>) -> String? {
+    private static func codexLog(cwd: String, since: Double, excluding: Set<String>, saved: [String] = []) -> String? {
         let root = (ProcessInfo.processInfo.environment["CODEX_HOME"] ?? HOME + "/.codex") + "/sessions"
         let fm = FileManager.default
         var found: (path: String, score: Double, mtime: Double)?
         let day = DateFormatter()
         day.dateFormat = "yyyy/MM/dd"
+        var paths: [String] = []
         for back in 0..<7 {
             let dir = root + "/" + day.string(from: Date().addingTimeInterval(Double(-back) * 86_400))
-            for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where name.hasSuffix(".jsonl") {
-                let path = dir + "/" + name
-                guard !excluding.contains(path) else { continue }
-                guard let mtime = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
-                      mtime.timeIntervalSince1970 >= since - 5,
-                      let fh = FileHandle(forReadingAtPath: path) else { continue }
-                let head = fh.readData(ofLength: 64 << 10)
-                try? fh.close()
-                guard let first = head.split(separator: 0x0A).first,
-                      let j = try? JSONSerialization.jsonObject(with: Data(first)) as? [String: Any],
-                      (j["payload"] as? [String: Any])?["cwd"] as? String == cwd else { continue }
-                let created = parseISO(j["timestamp"] as? String)
-                let score = created > 0 ? abs(created / 1000 - since) : abs(mtime.timeIntervalSince1970 - since)
-                if found == nil || score < found!.score || (score == found!.score && mtime.timeIntervalSince1970 > found!.mtime) {
-                    found = (path, score, mtime.timeIntervalSince1970)
-                }
+            for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where name.hasSuffix(".jsonl") { paths.append(dir + "/" + name) }
+        }
+        // The folder's saved conversations too: `codex resume` of an older one writes on in its log of that day.
+        paths += saved.filter { !paths.contains($0) }
+        for path in paths {
+            guard !excluding.contains(path) else { continue }
+            guard let mtime = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
+                  mtime.timeIntervalSince1970 >= since - 5,
+                  let fh = FileHandle(forReadingAtPath: path) else { continue }
+            let head = fh.readData(ofLength: 64 << 10)
+            try? fh.close()
+            guard let first = head.split(separator: 0x0A).first,
+                  let j = try? JSONSerialization.jsonObject(with: Data(first)) as? [String: Any],
+                  (j["payload"] as? [String: Any])?["cwd"] as? String == cwd else { continue }
+            let created = parseISO(j["timestamp"] as? String)
+            let score = created > 0 ? abs(created / 1000 - since) : abs(mtime.timeIntervalSince1970 - since)
+            if found == nil || score < found!.score || (score == found!.score && mtime.timeIntervalSince1970 > found!.mtime) {
+                found = (path, score, mtime.timeIntervalSince1970)
             }
         }
         return found?.path
