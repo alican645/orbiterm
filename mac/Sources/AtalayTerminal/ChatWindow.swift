@@ -887,7 +887,15 @@ final class TerminalWindow: NSPanel {
         // where the user left the window, so it comes back where it was minimized.
         guard !restoresInPlace else { return false }
         let p = NSEvent.mouseLocation
-        guard let target = NSScreen.screens.first(where: { $0.frame.contains(p) }), let from = screen, target != from else { return false }
+        guard let target = NSScreen.screens.first(where: { $0.frame.contains(p) }) else { return false }
+        return move(to: target)
+    }
+
+    /// Moves the window onto another display at the same relative place, shrunk to fit it: a window from a big display
+    /// would otherwise hang off a smaller one. False when it is on that display already.
+    @discardableResult
+    func move(to target: NSScreen) -> Bool {
+        guard let from = screen, target != from else { return false }
         let a = from.visibleFrame, b = target.visibleFrame
         var f = frame
         f.size.width = min(f.width, b.width)
@@ -1458,6 +1466,8 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, LocalPro
         let inPlace = w.isMiniaturized
         if inPlace { (w as? TerminalWindow)?.restoresInPlace = true }
         if hud.attached, let parent = inPlace ? rideableDashboard(for: w) : showOnDashboard(for: w), w.parent != parent {
+            // Open on another display, the dashboard's Space pulls it over at its old size: bring it over fitted instead.
+            if let target = parent.screen { (w as? TerminalWindow)?.move(to: target) }
             w.parent?.removeChildWindow(w)
             parent.addChildWindow(w, ordered: .above)
         }
