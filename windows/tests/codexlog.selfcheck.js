@@ -35,6 +35,22 @@ try {
   assert.strictEqual(codexLog('C:\\Users\\dev\\nowhere', since), null, 'another folder matches nothing');
   assert.strictEqual(codexLog('C:\\Users\\dev\\proj', since, new Set([local])), second, 'a claimed log gives way to the next one');
   assert.strictEqual(codexLog('', since), null, 'no folder matches nothing');
+
+  // A conversation resumed from a log older than a week (ORBTM-17): only found when given as `saved`, by the same folder match.
+  const resumed = (id, cwd) => {
+    const dir = path.join(home, 'sessions', '2025', '01', '01');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `rollout-2025-01-01T00-00-00-${id}.jsonl`);
+    fs.writeFileSync(file, JSON.stringify({ timestamp: '2025-01-01T00:00:00.000Z', type: 'session_meta', payload: { id, cwd } }) + '\n');
+    return file;
+  };
+  const old = resumed('00000000-0000-0000-0000-000000000006', '\\\\?\\C:\\Users\\dev\\old');
+  const oldUnc = resumed('00000000-0000-0000-0000-000000000007', '\\\\?\\UNC\\server\\share\\old');
+  assert.strictEqual(codexLog('C:\\Users\\dev\\old', since), null, 'a log older than a week is not looked for by itself');
+  assert.strictEqual(codexLog('C:\\Users\\dev\\old', since, new Set(), [old]), old, 'a saved \\\\?\\ log matches the plain folder');
+  assert.strictEqual(codexLog('\\\\server\\share\\old', since, new Set(), [oldUnc]), oldUnc, 'a saved \\\\?\\UNC\\ log matches the share');
+  assert.strictEqual(codexLog('C:\\Users\\dev\\else', since, new Set(), [old]), null, "a saved log of another folder isn't taken");
+  assert.strictEqual(codexLog('C:\\Users\\dev\\old', since, new Set([old]), [old]), null, 'a claimed saved log is not taken twice');
   console.log('codexlog selfcheck: ok');
 } finally {
   fs.rmSync(home, { recursive: true, force: true });

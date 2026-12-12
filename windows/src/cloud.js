@@ -51,6 +51,8 @@ const APP_CALLS = [
   ['POST', new RegExp(`^v1/notes/${ID}/ticket$`)],
   ['POST', new RegExp(`^v1/attachments/${ID}/(?:done|restore)$`)],
   ['DELETE', new RegExp(`^v1/attachments/${ID}$`)],
+  // The speed reader's stats when it closes (pages/reader.js through main.js's term:readerReport), the Mac's Cloud.social call.
+  ['POST', /^v1\/reader\/sessions$/],
 ];
 const FILE_PATH = new RegExp(`^v1/attachments/${ID}/file$`);
 // A note's file is 20 MB at most (attachments.js): a download that says it's bigger isn't read.

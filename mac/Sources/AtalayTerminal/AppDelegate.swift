@@ -388,6 +388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(edit, L("menu.copy"), #selector(NSText.copy(_:)), "c")
         keyed(edit, "envFiles", L("menu.envFiles"), #selector(envFiles), target: self)
         keyed(edit, "copyReply", L("menu.copyReply"), #selector(copyReply), target: self)
+        keyed(edit, "speedRead", L("menu.speedRead"), #selector(speedRead), target: self)
         add(edit, L("menu.paste"), #selector(NSText.paste(_:)), "v")
         add(edit, L("menu.selectAll"), #selector(NSText.selectAll(_:)), "a")
         // As in iTerm2: find in the terminal in front (its find bar), and clear it.
@@ -542,6 +543,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The chat window in front: its env files, over the terminal (or back).
     @objc private func envFiles() { (NSApp.keyWindow?.delegate as? ChatWindowController)?.toggleEnv() }
     @objc private func copyReply() { (NSApp.keyWindow?.delegate as? ChatWindowController)?.copyLastReply() }
+    /// The chat window in front: the last reply, one word at a time, over the pane with the keyboard.
+    @objc private func speedRead() { (NSApp.keyWindow?.delegate as? ChatWindowController)?.toggleSpeedRead() }
     @objc private func showShortcuts() { controller.overlay.showShortcuts(at: NSEvent.mouseLocation) }
     @objc private func showDashboard() { controller.showDashboard() }
     @objc private func reloadDashboard() { controller.reloadPages() }
